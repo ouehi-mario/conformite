@@ -1,0 +1,197 @@
+"""Page : les producteurs qui ont livré sont-ils dans le registre ?"""
+
+import pandas as pd
+import streamlit as st
+
+from traca.application import suivi as cas
+from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
+from traca.presentation.streamlit import habillage as hb
+from traca.presentation.streamlit.format import fmt
+from traca.presentation.streamlit.source import choisir_source
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+SUGG = "Code registre suggéré"
+
+
+@st.cache_data(show_spinner="Contrôle des livreurs…", max_entries=10)
+def controler(reg: pd.DataFrame, liv: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    return cas.controler_livreurs(reg, liv), cas.hors_registre_lot_par_lot(reg, liv)
+
+
+@st.cache_data(show_spinner=False, max_entries=10)
+def non_livreurs(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
+    return cas.sans_livraison(reg, liv)
+
+
+src = choisir_source(registre_requis=True, livraisons_requises=True)
+reg, liv = src.reg, src.liv
+
+# ------------------------------------------------------------------ période contrôlée (lots)
+lots_tries = liv.groupby("lot")["date"].min().sort_values().index.tolist()
+lots = st.multiselect("Lots d'export contrôlés", lots_tries, placeholder="Tous les lots", key="cr_lots")
+if lots:
+    liv = liv[liv["lot"].isin(lots)]
+
+controle, par_lot = controler(reg, liv)
+au = controle[controle["Au registre"] == AU_REGISTRE]
+hors = controle[controle["Au registre"] == HORS_REGISTRE]
+poids_total = controle["Poids livré (kg)"].sum()
+poids_hors = hors["Poids livré (kg)"].sum()
+avec_sugg = hors[hors[SUGG] != ""]
+sans = non_livreurs(reg, liv)
+nb_reg = reg["code"].nunique()
+dans_lots = " dans les lots sélectionnés" if lots else ""
+
+# ------------------------------------------------------------------ verdict
+if len(hors):
+    st.error(f"**{fmt(len(hors))} producteur(s)** ont livré **{fmt(poids_hors)} kg** sans figurer dans le "
+             f"registre ({poids_hors / poids_total:.1%} du poids livré). "
+             + (f"Pour {fmt(len(avec_sugg))} d'entre eux, un code du registre est suggéré (plantation "
+                "connue ou code très proche) : vérifiez la saisie."
+                if len(avec_sugg) else
+                "Aucun code proche n'existe dans le registre : ces producteurs sont à enregistrer "
+                "(ou leurs livraisons à vérifier)."),
+             title="Livreurs hors registre", icon=":material/person_off:")
+    portee = f"{len(lots)} lot(s) sélectionné(s)" if lots else "tous les lots"
+    st.download_button(
+        f"Exporter les {fmt(len(hors))} hors registre en Excel",
+        lambda: cas.exporter_hors_registre(reg, liv, f"{src.nom} — {portee}"),
+        f"Hors_registre_{pd.Timestamp.today():%Y-%m-%d}.xlsx", mime=XLSX, type="primary",
+        icon=":material/download:", on_click="ignore", key="cr_export_hors",
+        help="Onglets : Résumé, Producteurs hors registre (un par ligne, poids, lots, dates) et "
+             "Livraisons hors registre (toutes leurs lignes de livraison). Tient compte du filtre de lots.")
+else:
+    st.success(f"Les {fmt(len(controle))} producteurs qui ont livré sont tous dans le registre.",
+               title="Aucun livreur hors registre", icon=":material/how_to_reg:")
+
+if len(sans):
+    st.info(f"**{fmt(len(sans))} planteur(s) du registre** sur {fmt(nb_reg)} ({len(sans) / nb_reg:.1%}) "
+            f"n'ont pas livré{dans_lots} — estimation non livrée : "
+            f"**{fmt(sans['Estimation (kg)'].sum())} kg**. Voir « Planteurs du registre sans livraison » "
+            "plus bas.", icon=":material/person_cancel:")
+else:
+    st.info(f"Les {fmt(nb_reg)} planteurs du registre ont tous livré{dans_lots}.",
+            icon=":material/groups:")
+
+# ------------------------------------------------------------------ indicateurs
+hb.cartes_degradees(
+    rose={"libelle": "Producteurs livreurs", "valeur": fmt(len(controle)),
+          "detail": f"{len(par_lot)} lot(s)", "serie": par_lot["Producteurs"].tolist()},
+    violet={"libelle": "Au registre",
+            "valeur": f"{len(au) / len(controle):.1%}" if len(controle) else "-",
+            "detail": f"{fmt(len(au))} producteur(s) sur {fmt(len(controle))}",
+            "serie": (1 - par_lot["Part hors registre"].fillna(0)).tolist()},
+    bleu={"libelle": "Hors registre", "valeur": fmt(len(hors)),
+          "detail": f"{fmt(len(avec_sugg))} avec suggestion",
+          "serie": par_lot["Producteurs hors registre"].tolist()},
+    orange={"libelle": "Poids hors registre", "valeur": f"{fmt(poids_hors)} kg",
+            "detail": f"{poids_hors / poids_total:.1%} du livré" if poids_total else "-",
+            "serie": par_lot["Poids hors registre (kg)"].tolist()},
+)
+
+# ------------------------------------------------------------------ liste des producteurs
+with st.container(key="carte-controle"):
+    hb.entete_carte("Producteurs ayant livré", "Cliquez sur une ligne pour voir ses livraisons")
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        statut = st.segmented_control("Afficher", ["Hors registre", "Au registre", "Tous"],
+                                      default="Hors registre" if len(hors) else "Tous", required=True,
+                                      key="cr_statut")
+        sugg = st.segmented_control("Suggestion", ["Toutes", "Avec suggestion", "Sans suggestion"],
+                                    default="Toutes", required=True, key="cr_sugg",
+                                    disabled=statut == "Au registre")
+        recherche = st.text_input("Rechercher (code ou plantation)", placeholder="ex. SOCA-0929",
+                                  key="cr_q")
+
+    vue = controle
+    if statut == "Hors registre":
+        vue = vue[vue["Au registre"] == HORS_REGISTRE]
+    elif statut == "Au registre":
+        vue = vue[vue["Au registre"] == AU_REGISTRE]
+    if statut != "Au registre" and sugg != "Toutes":
+        avec = vue[SUGG] != ""
+        vue = vue[avec if sugg == "Avec suggestion" else ~avec & (vue["Au registre"] == HORS_REGISTRE)]
+    if recherche:
+        vue = vue[vue["Farmer_ID"].str.contains(recherche, case=False, regex=False)
+                  | vue["Plantations livrées"].str.contains(recherche, case=False, regex=False)
+                  | vue[SUGG].str.contains(recherche, case=False, regex=False)]
+    vue = vue.reset_index(drop=True)
+
+    vides = [c for c in (SUGG, "Raison de la suggestion") if not vue[c].ne("").any()]
+    choix = st.dataframe(
+        vue.drop(columns=vides), hide_index=True, height=420, on_select="rerun", selection_mode="single-row", key="cr_table",
+        alt="Producteurs ayant livré et présence dans le registre",
+        column_config={
+            "Farmer_ID": st.column_config.TextColumn(pinned=True),
+            "Au registre": st.column_config.TextColumn(pinned=True, width="small"),
+            "Poids livré (kg)": st.column_config.NumberColumn(format="%.0f"),
+            "Première livraison": st.column_config.DateColumn(format="DD/MM/YYYY"),
+            "Dernière livraison": st.column_config.DateColumn(format="DD/MM/YYYY"),
+        })
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.caption(f"{fmt(len(vue))} producteur(s) · {fmt(vue['Poids livré (kg)'].sum())} kg")
+        st.download_button("Télécharger cette liste (Excel)", lambda: cas.exporter_controle_registre(vue),
+                           "Controle_registre_livreurs.xlsx", mime=XLSX, icon=":material/download:",
+                           on_click="ignore")
+
+    lignes = choix.selection.rows
+    if lignes:
+        p = vue.iloc[lignes[0]]
+        titre = f"Livraisons de {p['Farmer_ID']}"
+        if p["Au registre"] == HORS_REGISTRE:
+            titre += " — absent du registre"
+            if p[SUGG]:
+                titre += f" (suggestion : {p[SUGG]} {p['Nom au registre'] or ''}, {p['Raison de la suggestion']})"
+        st.markdown(f"**{titre}**")
+        st.dataframe(cas.livraisons_du_producteur(liv, p["Farmer_ID"]), hide_index=True,
+                     alt=f"Lignes de livraison de {p['Farmer_ID']}", column_config={
+                         "Date": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                         "Poids (kg)": st.column_config.NumberColumn(format="%.0f"),
+                         "Sacs": st.column_config.NumberColumn(format="%d"),
+                     })
+
+# ------------------------------------------------------------------ registre sans livraison
+with st.container(key="carte-sans-livraison"):
+    hb.entete_carte("Planteurs du registre sans livraison",
+                    f"{fmt(len(sans))} planteur(s) sur {fmt(nb_reg)} n'ont aucune livraison{dans_lots}")
+    if sans.empty:
+        st.success(f"Tous les planteurs du registre ont livré{dans_lots}.", icon=":material/how_to_reg:")
+    else:
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            sections = st.multiselect("Section", sorted(sans["Section"].dropna().astype(str).unique()),
+                                      placeholder="Toutes", key="sl_sections")
+            q_sans = st.text_input("Rechercher (code ou nom)", placeholder="ex. ECA0001 ou KONAN",
+                                   key="sl_q")
+        vue_sans = sans
+        if sections:
+            vue_sans = vue_sans[vue_sans["Section"].astype(str).isin(sections)]
+        if q_sans:
+            vue_sans = vue_sans[vue_sans["Code planteur"].astype(str).str.contains(q_sans, case=False, regex=False)
+                                | vue_sans["Nom"].astype(str).str.contains(q_sans, case=False, regex=False)]
+        st.dataframe(vue_sans, hide_index=True, height=380, alt="Planteurs du registre sans livraison",
+                     column_config={
+                         "Code planteur": st.column_config.TextColumn(pinned=True),
+                         "Surface (ha)": st.column_config.NumberColumn(format="%.2f"),
+                         "Plantations": st.column_config.NumberColumn(format="%d"),
+                         "Estimation (kg)": st.column_config.NumberColumn(format="%.0f"),
+                     })
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.caption(f"{fmt(len(vue_sans))} planteur(s) · {fmt(vue_sans['Surface (ha)'].sum(), 2)} ha · "
+                       f"{fmt(vue_sans['Estimation (kg)'].sum())} kg estimés")
+            st.download_button("Exporter les planteurs sans livraison (Excel)",
+                               lambda: cas.exporter_sans_livraison(vue_sans),
+                               f"Registre_sans_livraison_{pd.Timestamp.today():%Y-%m-%d}.xlsx", mime=XLSX,
+                               icon=":material/download:", on_click="ignore", key="sl_export")
+
+# ------------------------------------------------------------------ par lot
+with st.container(key="carte-lots"):
+    hb.entete_carte("Hors registre par lot d'export", "Poids livré par des producteurs absents du registre")
+    if par_lot["Poids hors registre (kg)"].sum() > 0:
+        st.bar_chart(par_lot, x="Lot", y="Poids hors registre (kg)", sort=False, color=hb.ORANGE,
+                     y_label="Poids hors registre (kg)", alt="Poids livré hors registre par lot")
+    st.dataframe(par_lot, hide_index=True, alt="Hors registre par lot", column_config={
+        "Lot": st.column_config.TextColumn(),
+        "Début": st.column_config.DateColumn(format="DD/MM/YYYY"),
+        "Poids livré (kg)": st.column_config.NumberColumn(format="%.0f"),
+        "Poids hors registre (kg)": st.column_config.NumberColumn(format="%.0f"),
+        "Part hors registre": st.column_config.NumberColumn(format="percent"),
+    })

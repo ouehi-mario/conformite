@@ -1,0 +1,96 @@
+"""Composants communs : choix d'un fichier gardé en session, et affichage de feuilles Excel
+restituées sans modification (pages Registre RA (GMR), Registre Fairtrade…)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable
+
+import pandas as pd
+import streamlit as st
+
+from traca.presentation.streamlit import habillage as hb
+from traca.presentation.streamlit.format import fmt
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def echapper(texte: str) -> str:
+    """Texte du fichier affiché tel quel (les * et _ ne deviennent pas de la mise en forme)."""
+    return texte.replace("\\", "\\\\").replace("*", "\\*").replace("_", "\\_")
+
+
+def pour_affichage(df: pd.DataFrame) -> pd.DataFrame:
+    """Affichage seulement : une colonne mêlant texte et nombres est montrée en texte (sinon le
+    tableau ne peut pas l'afficher). Les valeurs ne changent pas ; les cellules vides restent vides."""
+    out = df.copy()
+    for col in out.columns:
+        types = {type(v) for v in out[col] if v is not None}
+        if len(types) > 1:
+            out[col] = out[col].map(lambda v: None if v is None else str(v))
+    return out
+
+
+def choisir_fichier(cle: str, titre: str, libelle: str, fichiers_du_poste: Callable[[], list[Path]],
+                    aide_vide: str) -> tuple[str, bytes]:
+    """Import ou fichier trouvé sur le poste ; gardé dans st.session_state[f"{cle}_source"] = (nom, octets)
+    pour les autres pages et les traitements ultérieurs. Arrête la page si aucun fichier."""
+    ss = st.session_state
+    source, importe, local = f"{cle}_source", f"_{cle}_importe", f"_{cle}_local"
+    with st.expander(titre + (f" · {ss[source][0]}" if ss.get(source) else ""), expanded=not ss.get(source),
+                     icon=":material/folder_open:"):
+        up = st.file_uploader(libelle, type=["xlsx", "xlsm"], key=f"{cle}_up")
+        if up is not None:
+            ss[source] = (up.name, up.getvalue())
+            ss[importe] = True
+        if ss.get(importe):
+            if st.button("Oublier ce fichier importé", icon=":material/close:", type="tertiary", key=f"{cle}_oublier"):
+                ss.pop(source, None)
+                ss.pop(importe, None)
+                st.rerun()
+        else:
+            locaux = fichiers_du_poste()
+            if locaux:
+                options = [str(p) for p in locaux]
+                prec = ss.get(local)
+                choix = st.selectbox("Ou choisir un fichier trouvé sur le poste", options,
+                                     index=options.index(prec) if prec in options else 0,
+                                     format_func=lambda p: f"{Path(p).name}  ({Path(p).parent})", key=f"{cle}_local")
+                ss[local] = choix
+                ss[source] = (Path(choix).name, Path(choix).read_bytes())
+    if not ss.get(source):
+        st.info(aide_vide, icon=":material/upload_file:")
+        st.stop()
+    return ss[source]
+
+
+def afficher_feuilles(feuilles: list, nom_fichier: str, cle: str, exporter: Callable[[], bytes],
+                      libelle_export: str, nom_export: str) -> None:
+    """Un onglet par feuille : tableau d'origine (index = ligne Excel), recherche, lignes au-dessus
+    de l'en-tête, et bouton de téléchargement des feuilles d'origine."""
+    noms = ", ".join(f"« {f.titre} »" for f in feuilles)
+    with st.container(key=f"carte-{cle}-origine"):
+        hb.entete_carte("Feuilles d'origine", f"{nom_fichier} · {noms} restitués sans modification : en-têtes, "
+                        "colonnes et valeurs du fichier ; « Ligne » = numéro de ligne dans Excel")
+        q = st.text_input("Rechercher dans les feuilles (n'importe quelle cellule)", key=f"{cle}_q_orig")
+        for onglet, f in zip(st.tabs([f.titre for f in feuilles]), feuilles):
+            with onglet:
+                t = f.tableau
+                if q:
+                    t = t[t.apply(lambda r: r.astype("string").str.contains(q, case=False, regex=False)
+                                  .fillna(False).any(), axis=1)]
+                if f.groupes:
+                    st.caption(f"Groupes de colonnes (ligne {f.ligne_entete - 1}) : "
+                               + " · ".join(f"**{echapper(g)}** (à partir de « {echapper(c.splitlines()[0][:40])} »)"
+                                            for c, g in f.groupes.items()))
+                elif len(f.au_dessus):
+                    with st.expander(f"Lignes au-dessus de l'en-tête (lignes 1 à {f.ligne_entete - 1})",
+                                     icon=":material/vertical_align_top:"):
+                        st.dataframe(pour_affichage(f.au_dessus), alt=f"Lignes au-dessus de l'en-tête de {f.titre}")
+                st.dataframe(pour_affichage(t), height=560, alt=f"Onglet {f.titre} sans modification")
+                st.caption(f"{fmt(len(t))} ligne(s) sur {fmt(len(f.tableau))} · {t.shape[1]} colonne(s) · "
+                           f"en-tête en ligne {f.ligne_entete} de l'onglet « {f.titre} »")
+        st.download_button(libelle_export, exporter, nom_export, mime=XLSX, type="primary",
+                           icon=":material/download:", on_click="ignore", key=f"{cle}_export_origine",
+                           help="Copie exacte des onglets (valeurs, formules, mise en forme, validations) ; "
+                                "les autres onglets éventuels sont retirés.")

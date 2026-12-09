@@ -1,0 +1,75 @@
+import unittest
+
+import pandas as pd
+
+from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
+                                      FORMAT_DIFFERENT, TROUVE, cle_exacte, cle_format, comparer,
+                                      codes_absents, comparer_nombres, planteurs_absents)
+from traca.infrastructure.excel.conformite import trouver_colonne, trouver_onglet
+
+
+def _s(valeurs, debut=2):
+    return pd.Series(valeurs, index=range(debut, debut + len(valeurs)), dtype=object)
+
+
+class TestNormalisation(unittest.TestCase):
+    def test_cles(self):
+        self.assertEqual(cle_exacte(" eca0001 "), "ECA0001")
+        self.assertEqual(cle_format("ECA 0001"), cle_format("eca-1"))
+        self.assertNotEqual(cle_format("ECA0001-11"), cle_format("ECA0011-1"))
+        self.assertEqual(cle_exacte(None), "")
+
+
+class TestComparer(unittest.TestCase):
+    def test_statuts_et_anomalies(self):
+        ocean = _s(["ECA0001", "eca0002 ", "ECA 0003", "ECA0009", "ECA0001"])
+        ref = _s(["ECA0001", "ECA0002", "ECA0003", "ECA0004", "ECA0004"], debut=4)
+        c = comparer(ocean, ref)
+        st = dict(zip(c.statuts["Code OCEAN"], c.statuts["Statut"]))
+        self.assertEqual(st, {"ECA0001": TROUVE, "eca0002 ": TROUVE, "ECA 0003": FORMAT_DIFFERENT, "ECA0009": ABSENT})
+        types = c.anomalies["Type d'anomalie"].tolist()
+        self.assertEqual(types.count(A_ABSENT), 1)
+        self.assertEqual(types.count(A_FORMAT), 1)
+        self.assertEqual(types.count(A_REF_SEUL), 1)  # ECA0004 ; ECA0003 est apparié à un format près
+        dbl = c.anomalies[c.anomalies["Type d'anomalie"] == A_DOUBLON]
+        self.assertEqual(set(zip(dbl["Côté"], dbl["Lignes OCEAN"], dbl["Lignes référentiel"])),
+                         {("OCEAN", "2, 6", ""), ("Référentiel", "", "7, 8")})
+        sus = c.anomalies[c.anomalies["Type d'anomalie"] == A_SUSPECT]
+        self.assertEqual(sorted(sus["Code"]), ["ECA 0003", "eca0002 "])
+        self.assertEqual(c.synthese["Codes OCEAN distincts"], 4)
+        self.assertAlmostEqual(c.synthese["Taux de conformité"], 0.5)
+
+    def test_non_disponible_suspect(self):
+        c = comparer(_s(["ECA0001"]), _s(["Non disponible", "Non disponible"]))
+        self.assertEqual(c.synthese["Absents du référentiel"], 1)
+        self.assertEqual(c.synthese["Valeurs vides ou suspectes référentiel"], 2)
+
+    def test_planteurs_absents(self):
+        pl = pd.DataFrame({"Farmer Code": ["ECA1", "ECA2", "ECA3"], "Nom": ["A", "B", "C"]},
+                          index=pd.RangeIndex(2, 5, name="Ligne"))
+        ra = comparer(pl["Farmer Code"], _s(["ECA1"]))
+        ft = comparer(pl["Farmer Code"], _s(["ECA1", "ECA2"]))
+        out = planteurs_absents(pl, "Farmer Code", {"RA": codes_absents(ra), "FT": codes_absents(ft)},
+                                _s(["ECA1", "ECA2", "ECA2"]))
+        self.assertEqual(out.to_dict("records"), [  # ECA2 n'est absent que du RA : exclu
+            {"Ligne OCEAN": 4, "Farmer Code": "ECA3", "Nom": "C", "Absent de": "RA et FT",
+             "Plantations dans OCEAN": 0}])
+
+    def test_nombres(self):
+        e = comparer_nombres(_s(["ECA1", "ECA1", "ECA2"]), _s(["ECA1", "ECA1", "ECA2", "ECA2", "ECA3"]))
+        self.assertEqual(e.to_dict("records"), [
+            {"Code planteur": "ECA2", "Plantations OCEAN": 1, "Unités référentiel": 2, "Écart": -1},
+            {"Code planteur": "ECA3", "Plantations OCEAN": 0, "Unités référentiel": 1, "Écart": -1}])
+
+
+class TestReperage(unittest.TestCase):
+    def test_onglet_et_colonne(self):
+        self.assertEqual(trouver_onglet(["Per farm", "Per farmer "], "per farmer"), "Per farmer ")
+        cols = ["1. Identifiant interne", "2. Identifiant d’unité agricole*\nAucun doublon"]
+        self.assertEqual(trouver_colonne(cols, "2. Identifiant d'unite agricole"), cols[1])
+        with self.assertRaises(ValueError):
+            trouver_colonne(cols, "CODE PLANTATION")
+
+
+if __name__ == "__main__":
+    unittest.main()

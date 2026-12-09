@@ -1,0 +1,280 @@
+"""Page : reproduction de la feuille « SUIVI TRACA 25-26 »."""
+
+import re
+
+import pandas as pd
+import streamlit as st
+
+from traca.application import suivi as cas_suivi, suivi_traca as cas_traca
+from traca.domaine import suivi_traca as stt
+from traca.domaine.codes import clean_code
+from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
+from traca.presentation.streamlit.format import fmt
+from traca.presentation.streamlit.source import choisir_source
+COL_RE = re.compile(r"^Ch\.(\d+) · (.+) · (NBRE SACS|N° BA)$")
+
+
+@st.cache_data(show_spinner="Lecture de la feuille SUIVI TRACA…", max_entries=5)
+def lire_layout(data: bytes | None):
+    return cas_traca.lire_mise_en_page(data)
+
+
+@st.cache_data(show_spinner="Construction du suivi…", max_entries=10)
+def construire(reg: pd.DataFrame, liv: pd.DataFrame, lots: tuple, notes: tuple, ajouter: bool):
+    return cas_traca.construire(reg, liv, lots, notes, ajouter)
+
+
+@st.cache_data(show_spinner=False, max_entries=10)
+def verifier(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
+    return cas_suivi.controler_livreurs(reg, liv)
+
+
+def on_edit():
+    """Reporte les cellules NBRE SACS / N° BA modifiées dans les saisies, puis enregistre."""
+    edits = st.session_state.get("traca_editor", {}).get("edited_rows", {})
+    codes = st.session_state.get("_traca_codes", [])
+    saisies = st.session_state["traca_saisies"]
+    for pos, changes in edits.items():
+        pos = int(pos)
+        if pos >= len(codes):
+            continue
+        code = codes[pos]
+        for col, val in changes.items():
+            m = COL_RE.match(col)
+            if not m:
+                continue
+            lot, kind = m.group(2), ("sacs" if m.group(3) == "NBRE SACS" else "ba")
+            entry = dict(saisies.get((code, lot), {}))
+            entry[kind] = None if val in ("", None) else val
+            saisies[(code, lot)] = entry
+    cas_traca.enregistrer_saisies(saisies)
+
+
+# ------------------------------------------------------------------ données
+src = choisir_source()
+lots_feuille, notes, saisies_classeur, titre = lire_layout(src.classeur)
+if src.classeur is None:  # fichiers sources : pas de titre de coopérative connu
+    titre = "SUIVI LIVRAISON (RA) 25-26"
+
+if "traca_saisies" not in st.session_state:
+    st.session_state["traca_saisies"] = {**saisies_classeur, **cas_traca.charger_saisies()}
+
+ajouter = st.toggle("Afficher les producteurs livrés absents du registre (bouton « Ajouter » de la macro)",
+                    value=True, key="traca_ajouter", persist_state="session",
+                    help="Ajoute en bas du suivi une ligne pour chaque producteur présent dans les "
+                         "livraisons mais absent du suivi, comme la macro AjouterProducteursManquants.")
+
+res = construire(src.reg, src.liv, lots_feuille, notes, ajouter)
+lots: list[str] = res["lots"]
+ind = res["ind"]
+table = stt.apply_saisies(res["table"], lots, st.session_state["traca_saisies"])
+# Ordre des lignes (choisi plus bas ; par défaut les planteurs ayant déjà livré en premier).
+# Il s'applique aussi à l'export Excel.
+table = stt.trier(table, st.session_state.get("traca_ordre") or stt.ORDRE_LIVRES)
+tot = stt.totals(table)
+
+# Le producteur est-il dans le registre chargé ? (Oui / Non) + code du registre suggéré
+controle_reg = verifier(src.reg, src.liv)
+sugg = dict(zip(controle_reg["Farmer_ID"].map(clean_code), controle_reg["Code registre suggéré"]))
+CTRL = stt.CONTROLE_COL
+table = table.copy()  # tableau d'un seul bloc avant d'ajouter des colonnes (évite le PerformanceWarning)
+signale = table[CTRL].map(stt.est_signale)
+table["CODE REGISTRE SUGGÉRÉ"] = [sugg.get(c, "") if v == stt.CTRL_ABSENT else ""
+                                  for c, v in zip(table["_cle"], table[CTRL])]
+
+# ------------------------------------------------------------------ en-tête (lignes 1 à 4)
+st.subheader(titre)
+st.caption(stt.EXPLICATION)
+
+with st.container(horizontal=True):
+    st.metric("Producteurs livreurs HORS REGISTRE", fmt(ind["hors_producteurs"]), border=True)
+    st.metric("Poids livré hors registre (Kg)", fmt(ind["hors_poids"]), border=True)
+    st.metric("Écart Livraison - Suivi (Kg)", fmt(ind["ecart"]), border=True)
+    st.metric("Lignes Farm_ID ≠ code planteur", fmt(ind["lignes_incoherentes"]), border=True)
+    st.metric("Lignes de livraison hors registre", fmt(ind["hors_lignes"]), border=True)
+    st.metric("Codes en double dans le Registre", fmt(ind["doublons_registre"]), border=True)
+
+with st.container(horizontal=True):
+    st.metric("Producteurs ayant livré", fmt(src.liv["farmer_id"].nunique()), border=True)
+    st.metric("… dont au registre", fmt((controle_reg["Au registre"] == AU_REGISTRE).sum()), border=True)
+    st.metric("… dont HORS registre", fmt((controle_reg["Au registre"] == HORS_REGISTRE).sum()), border=True,
+              help="Producteurs présents dans les livraisons mais absents du registre chargé. "
+                   "Filtrez « Registre » sur « Hors registre » pour les voir.")
+
+if signale.any():
+    a_signaler = table[signale]
+    absents = a_signaler[a_signaler[CTRL] == stt.CTRL_ABSENT]
+    ecrits = a_signaler[a_signaler[CTRL].str.startswith(stt.CTRL_ECRIT)]
+    morceaux = []
+    if len(absents):
+        liste = ", ".join(absents["CODE PLANTEUR LIVRAISON"].head(15))
+        morceaux.append(f"**{len(absents)} code(s) planteur de livraison absent(s) du registre** : {liste}"
+                        + (" …" if len(absents) > 15 else ""))
+    if len(ecrits):
+        morceaux.append(f"**{len(ecrits)} code(s) écrit(s) autrement qu'au registre** (majuscules/minuscules)")
+    if (a_signaler[CTRL] == stt.CTRL_SANS_REG).any():
+        morceaux.append("Registre non chargé : impossible de vérifier les codes planteur de livraison.")
+    st.warning("  \n".join(morceaux) + "  \nFiltrez « Contrôle code livraison » sur « À signaler » pour les voir.",
+               title="Contrôle CODE PLANTEUR LIVRAISON", icon=":material/report:")
+elif (table[CTRL] == stt.CTRL_OK).any():
+    st.success("Tous les CODE PLANTEUR LIVRAISON figurent dans les CODE PLANTEUR du registre.",
+               icon=":material/verified:")
+
+if ind["statut"].startswith("OK"):
+    st.success(ind["statut"])
+else:
+    st.error(ind["statut"], icon=":material/warning:")
+if ind["lots_hors_feuille"]:
+    st.info(f"Lots absents de la feuille d'origine, ajoutés en fin : {', '.join(ind['lots_hors_feuille'])}")
+if ind["ajoutes"]:
+    st.caption(f"{len(ind['ajoutes'])} producteur(s) ajouté(s) en bas du suivi : {', '.join(ind['ajoutes'])}")
+
+with st.container(horizontal=True):
+    st.metric("TOTAL · Sup. cacao (Ha)", fmt(tot["Sup. cacao (Ha)"], 2), border=True)
+    st.metric("Estimation max (Kg)", fmt(tot["Estimation (Kg)"]), border=True)
+    st.metric("Nbre de livraisons", fmt(tot["NBRE DE LIVRAISON"]), border=True)
+    st.metric("Liv. total 2025-2026 (Kg)", fmt(tot["LIV TOTAL 2025-2026 (Kg)"]), border=True)
+    st.metric("Reste à livrer (Kg)", fmt(tot["RESTE A LIVRER (Kg)"]), border=True)
+    st.metric("Nbre de sacs", fmt(tot["NBRE SACS TOTAL"]), border=True,
+              help="Somme des NBRE SACS de tous les chargements (repris des livraisons ou saisis).")
+    st.metric("% LIV", f"{tot['% LIV']:.0%}", border=True)
+
+st.download_button("Télécharger la feuille SUIVI TRACA (Excel, même mise en page)",
+                   lambda: cas_traca.exporter(table, lots, ind, titre),  # construit seulement au clic
+                   "SUIVI TRACA 25-26.xlsx",
+                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                   icon=":material/download:", type="primary", on_click="ignore", width="stretch")
+
+# ------------------------------------------------------------------ filtres (filtre automatique de la ligne 7)
+with st.container(horizontal=True, vertical_alignment="bottom"):
+    obs_opts = ["(vide)", stt.OBS_DEP, stt.OBS_AUCUNE, stt.OBS_INCOH, stt.OBS_HORS]
+    obs = st.multiselect("OBSERVATION", obs_opts, key="traca_obs", placeholder="Toutes")
+    secs = st.multiselect("SECTION", sorted(s for s in table["SECTION"].unique() if s), key="traca_sec",
+                          placeholder="Toutes")
+    recherche = st.text_input("Rechercher (code ou nom)", key="traca_q", placeholder="ex. SOCA-0929")
+    filtre_reg = st.segmented_control("Contrôle code livraison", ["Tous", "Conformes", "À signaler"],
+                                      default="Tous", required=True, key="traca_ctrl",
+                                      help="« À signaler » : CODE PLANTEUR LIVRAISON absent des CODE PLANTEUR "
+                                           "du registre (ou écrit autrement).")
+lot_labels = [f"Chargement {i} · {lot}" for i, lot in enumerate(lots, start=1)]
+with st.container(horizontal=True, vertical_alignment="bottom"):
+    st.segmented_control("Ordre des lignes", stt.ORDRES, default=stt.ORDRE_LIVRES, required=True,
+                         key="traca_ordre",
+                         help="Livrés d'abord : les planteurs qui ont déjà livré en haut (ordre du registre "
+                              "conservé dans chaque groupe). S'applique aussi au fichier Excel téléchargé.")
+    lots_vus = st.multiselect("Chargements affichés", lot_labels, key="traca_lots",
+                              placeholder="Tous les chargements")
+
+vue = table
+if obs:
+    vue = vue[vue["OBSERVATION"].replace("", "(vide)").isin(obs)]
+if secs:
+    vue = vue[vue["SECTION"].isin(secs)]
+if filtre_reg == "Conformes":
+    vue = vue[vue[CTRL] == stt.CTRL_OK]
+elif filtre_reg == "À signaler":
+    vue = vue[vue[CTRL].map(stt.est_signale)]
+if recherche:
+    vue = vue[vue["CODE PLANTEUR"].str.contains(recherche, case=False, regex=False)
+              | vue["CODE PLANTEUR LIVRAISON"].str.contains(recherche, case=False, regex=False)
+              | vue["CODE PLANTATION (Livraison)"].str.contains(recherche, case=False, regex=False)
+              | vue["NOMS"].astype(str).str.contains(recherche, case=False, regex=False)]
+vue = vue.reset_index(drop=True)
+st.session_state["_traca_codes"] = list(vue["_cle"])
+
+# ------------------------------------------------------------------ tableau (ligne 8 et suivantes)
+indices = [i for i, lab in enumerate(lot_labels, start=1) if not lots_vus or lab in lots_vus]
+colonnes = list(stt.FLAT_BASE)
+if table["NOTE"].ne("").any():  # notes de la macro (producteurs ajoutés…)
+    colonnes.append("NOTE")
+pos_liv = colonnes.index("CODE PLANTEUR LIVRAISON") + 1
+colonnes[pos_liv:pos_liv] = [CTRL] +(["CODE REGISTRE SUGGÉRÉ"] if vue["CODE REGISTRE SUGGÉRÉ"].ne("").any() else [])
+for i in indices:
+    colonnes += [stt.lot_col(i, lots[i - 1], s) for s in stt.SOUS_COLS]
+saisie_cols = [c for c in colonnes if COL_RE.match(c)]
+
+cfg = {
+    "CODE PLANTEUR": st.column_config.TextColumn(pinned=True),
+    "CODE PLANTATION (Livraison)": st.column_config.TextColumn(pinned=True),
+    "CODE PLANTEUR LIVRAISON": st.column_config.TextColumn(pinned=True),
+    CTRL: st.column_config.TextColumn(pinned=True, width="medium",
+                                      help="Le CODE PLANTEUR LIVRAISON figure-t-il dans les CODE PLANTEUR "
+                                           "du registre chargé ? Vide si le planteur n'a pas livré."),
+    "NOMS": st.column_config.TextColumn(pinned=True, width="medium"),
+    "Sup. cacao (Ha)": st.column_config.NumberColumn(format="%.4f"),
+    "Estimation (Kg)": st.column_config.NumberColumn(format="%.0f"),
+    "Rendement (Kg/Ha)": st.column_config.NumberColumn(format="%.0f"),
+    "DERNIÈRE LIVRAISON": st.column_config.DateColumn(format="DD/MM/YYYY"),
+    "LIV TOTAL 2025-2026 (Kg)": st.column_config.NumberColumn(format="%.0f"),
+    "RESTE A LIVRER (Kg)": st.column_config.NumberColumn(format="%.0f"),
+    "% LIV": st.column_config.NumberColumn(format="percent"),
+    "NBRE SACS TOTAL": st.column_config.NumberColumn(format="%d",
+                                                     help="Somme des NBRE SACS des chargements"),
+}
+for c in colonnes:
+    if c.endswith("· DATE"):
+        cfg[c] = st.column_config.DateColumn(c, format="DD/MM/YYYY")
+    elif c.endswith("· POIDS"):
+        cfg[c] = st.column_config.NumberColumn(c, format="%.0f")
+    elif c.endswith("· NBRE SACS"):
+        cfg[c] = st.column_config.NumberColumn(c, min_value=0, step=1, format="%d")
+    elif c.endswith("· N° BA"):
+        cfg[c] = st.column_config.TextColumn(c)
+
+
+def couleurs(df: pd.DataFrame) -> pd.DataFrame:
+    """Mises en forme conditionnelles de la feuille."""
+    styles = pd.DataFrame("", index=df.index, columns=df.columns)
+    styles.loc[df["% LIV"] > stt.SEUIL, "% LIV"] = "color: #C00000; font-weight: bold"
+    alerte = df["OBSERVATION"].str.startswith("⚠️")
+    styles.loc[alerte, "OBSERVATION"] = "background-color: #FFEB9C; color: #9C5700"
+    for c in ("CODE PLANTATION (Livraison)", "CODE PLANTEUR LIVRAISON"):
+        styles[c] = "background-color: #E2EFDA; color: #000000"
+    if CTRL in df:
+        rouge = "background-color: #FFC7CE; color: #9C0006; font-weight: bold"
+        mauvais = df[CTRL].str.startswith("🔴")
+        styles.loc[mauvais, CTRL] = rouge
+        styles.loc[mauvais, "CODE PLANTEUR LIVRAISON"] = rouge
+        styles.loc[df[CTRL].str.startswith("✅"), CTRL] = "color: #2E7D32"
+    return styles
+
+
+# Dates affichées comme dans la feuille (jj/mm/aaaa, cellule vide si pas de livraison)
+affiche = vue[colonnes].copy()
+for c in colonnes:
+    if c.endswith("· DATE") or c == "DERNIÈRE LIVRAISON":
+        affiche[c] = affiche[c].dt.strftime("%d/%m/%Y").fillna("")
+        cfg[c] = st.column_config.TextColumn(c)
+
+# Repères visibles même sans couleurs : icônes sur le contrôle du code et les observations à vérifier
+if CTRL in affiche:
+    affiche[CTRL] = [("🔴 " + v) if stt.est_signale(v) else ("✅ OK" if v == stt.CTRL_OK else v)
+                     for v in affiche[CTRL]]
+affiche["OBSERVATION"] = [("⚠️ " + v) if v in (stt.OBS_HORS, stt.OBS_INCOH) else v
+                          for v in affiche["OBSERVATION"]]
+
+# Les couleurs (Styler pandas) coûtent cher : ~6 s pour 800 000 cellules contre 0,3 s sans.
+# Au-delà de COULEURS_MAX cellules, le tableau est affiché sans couleurs (les icônes restent).
+COULEURS_MAX = 150_000
+avec_couleurs = affiche.size <= COULEURS_MAX
+if avec_couleurs:
+    pd.set_option("styler.render.max_elements", max(262_144, affiche.size + 1))
+else:
+    st.caption(f"Tableau volumineux ({affiche.size:,} cellules) : affiché sans couleurs pour aller plus vite. "
+               .replace(",", " ")
+               + "Choisissez quelques « Chargements affichés » ou filtrez les lignes pour retrouver les couleurs.")
+st.data_editor(
+    affiche.style.apply(couleurs, axis=None) if avec_couleurs else affiche,
+    key="traca_editor",
+    hide_index=True,
+    num_rows="fixed",
+    disabled=[c for c in colonnes if c not in saisie_cols],
+    column_config=cfg,
+    on_change=on_edit,
+    height=600,
+    placeholder="",  # cellule vide (au lieu de « None »)
+    alt="Feuille SUIVI TRACA : suivi des livraisons par planteur et par chargement",
+)
+st.caption(f"{len(vue)} ligne(s) · {len(indices)} chargement(s) affiché(s) · "
+           "NBRE SACS et N° BA (colonnes ✎) sont modifiables ; les saisies sont enregistrées "
+           f"automatiquement dans « {cas_traca.FICHIER_SAISIES.name} ».")

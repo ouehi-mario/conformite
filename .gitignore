@@ -1,0 +1,17 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+
+# Données : registres, livraisons, référentiels et exports (données personnelles des producteurs).
+# Ils restent sur le poste et ne doivent pas être publiés.
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.kml
+*.pdf
+*.zip
+~$*
+test/
+saisies_suivi_traca.json

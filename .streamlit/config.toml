@@ -1,0 +1,27 @@
+[server]
+# Sert le dossier static/ (logo, chien animé) à l'adresse app/static/...
+enableStaticServing = true
+
+[theme]
+# Thème clair inspiré du modèle de tableau de bord : fond gris très clair, cartes blanches,
+# accent rose, dégradés rose / violet / bleu / orange.
+base = "light"
+primaryColor = "#EC4B85"
+backgroundColor = "#F5F6FA"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#3A3F63"
+borderColor = "#E6E8F0"
+linkColor = "#8E5BD8"
+font = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+baseFontSize = 14
+baseRadius = "6px"
+showWidgetBorder = true
+showSidebarBorder = true
+chartCategoricalColors = ["#EC4B85", "#8E5BD8", "#FDA43A", "#45B8EE", "#3DD06C", "#F7704F", "#2F3A4D"]
+dataframeHeaderBackgroundColor = "#2F3A4D"
+dataframeHeaderTextColor = "#FFFFFF"
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5F6FA"
+textColor = "#5B6080"

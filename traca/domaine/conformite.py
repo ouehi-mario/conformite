@@ -1,0 +1,241 @@
+"""Conformité d'un registre (OCEAN) à un référentiel (RA, Fairtrade) : présence des codes,
+doublons, champs vides ou suspects.
+
+Les codes sont seulement normalisés pour la comparaison ; les valeurs d'origine sont restituées
+telles quelles. Une colonne est passée sous forme de Series dont l'index est le numéro de ligne Excel."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass
+
+import pandas as pd
+
+TROUVE = "Trouvé"
+FORMAT_DIFFERENT = "Trouvé – format différent"
+ABSENT = "Absent du référentiel"
+
+# Types d'anomalie (une ligne par anomalie dans le détail)
+A_ABSENT = "Absent du référentiel"
+A_FORMAT = "Trouvé à un format près"
+A_REF_SEUL = "Présent seulement dans le référentiel"
+A_DOUBLON = "Doublon"
+A_SUSPECT = "Champ vide ou suspect"
+
+OCEAN, REFERENTIEL = "OCEAN", "Référentiel"
+
+
+def _texte(v) -> str:
+    if v is None or (isinstance(v, float) and pd.isna(v)):
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return str(v)
+
+
+def cle_exacte(v) -> str:
+    """Comparaison exacte : espaces de début et de fin retirés, casse ignorée."""
+    return _texte(v).strip().upper()
+
+
+def cle_format(v) -> str:
+    """Comparaison à un format près : seuls comptent les blocs de lettres et de nombres (zéros de tête
+    retirés), dans l'ordre. « ECA 0001 », « eca-1 », « ECA0001 » → « ECA|1 ». Les séparateurs sont
+    conservés comme frontières, pour que ECA0001-11 et ECA0011-1 restent distincts."""
+    blocs = re.findall(r"[A-Z]+|\d+", cle_exacte(v))
+    return "|".join(str(int(b)) if b.isdigit() else b for b in blocs)
+
+
+def forme(v) -> str:
+    """Modèle d'écriture : lettres → A, chiffres → 9 (« ECA0001-1 » → « A9999-9 »)."""
+    s = _texte(v).strip()
+    return re.sub(r"\d", "9", re.sub(r"[^\W\d_]+", "A", s))
+
+
+def formes_usuelles(valeurs, part_min: float = 0.05) -> set[str]:
+    """Modèles d'écriture qui couvrent au moins part_min des valeurs non vides."""
+    formes = Counter(forme(v) for v in valeurs if _texte(v).strip())
+    total = sum(formes.values())
+    return {f for f, n in formes.items() if total and n / total >= part_min}
+
+
+def defauts_valeur(v, usuelles: set[str]) -> list[str]:
+    """Raisons pour lesquelles une valeur de code est vide ou suspecte (liste vide si elle est saine)."""
+    s = _texte(v)
+    if not s.strip():
+        return ["Code vide"]
+    motifs = []
+    if not re.search(r"\d", s):
+        motifs.append("Pas un code (aucun chiffre)")
+    if s != s.strip():
+        motifs.append("Espaces au début ou à la fin")
+    if re.search(r"\s", s.strip()):
+        motifs.append("Espace à l'intérieur")
+    if s != s.upper():
+        motifs.append("Minuscules")
+    if usuelles and forme(s) not in usuelles:
+        motifs.append(f"Écriture inhabituelle ({forme(s)} ; attendu {' ou '.join(sorted(usuelles))})")
+    return motifs
+
+
+def _lignes(idx) -> str:
+    return ", ".join(str(i) for i in sorted(idx))
+
+
+@dataclass
+class Comparaison:
+    statuts: pd.DataFrame      # une ligne par code OCEAN distinct
+    anomalies: pd.DataFrame    # une ligne par anomalie
+    synthese: dict
+
+
+COLONNES_ANOMALIES = ["Type d'anomalie", "Côté", "Code", "Lignes OCEAN", "Code référentiel",
+                      "Lignes référentiel", "Détail"]
+
+
+def comparer(ocean: pd.Series, ref: pd.Series) -> Comparaison:
+    """Chaque code OCEAN est-il dans le référentiel ? (et l'inverse, doublons, valeurs suspectes)."""
+    def _groupes(s: pd.Series) -> dict[str, list]:
+        g: dict[str, list] = {}
+        for ligne, v in s.items():
+            k = cle_exacte(v)
+            if k:
+                g.setdefault(k, []).append(ligne)
+        return g
+
+    g_oc, g_ref = _groupes(ocean), _groupes(ref)
+    ref_par_format: dict[str, list[str]] = {}
+    for k in g_ref:
+        ref_par_format.setdefault(cle_format(k), []).append(k)
+
+    lignes_statut, anomalies = [], []
+    trouves_ref = set()
+    for k, lignes in g_oc.items():
+        brut = _texte(ocean.loc[lignes[0]])
+        if k in g_ref:
+            statut, k_ref = TROUVE, k
+        elif cle_format(k) in ref_par_format:
+            statut, k_ref = FORMAT_DIFFERENT, ref_par_format[cle_format(k)][0]
+        else:
+            statut, k_ref = ABSENT, None
+        if k_ref:
+            trouves_ref.add(k_ref)
+        brut_ref = _texte(ref.loc[g_ref[k_ref][0]]) if k_ref else ""
+        lignes_ref = _lignes(g_ref[k_ref]) if k_ref else ""
+        lignes_statut.append({"Code OCEAN": brut, "Lignes OCEAN": _lignes(lignes), "Statut": statut,
+                              "Code référentiel": brut_ref, "Lignes référentiel": lignes_ref})
+        if statut == ABSENT:
+            anomalies.append([A_ABSENT, OCEAN, brut, _lignes(lignes), "", "", ""])
+        elif statut == FORMAT_DIFFERENT:
+            anomalies.append([A_FORMAT, OCEAN, brut, _lignes(lignes), brut_ref, lignes_ref,
+                              "Même code écrit différemment"])
+
+    # Codes OCEAN trouvés à un format près : leur code référentiel n'est pas « seulement dans le référentiel ».
+    ref_seuls = [k for k in g_ref if k not in trouves_ref]
+    for k in ref_seuls:
+        anomalies.append([A_REF_SEUL, REFERENTIEL, _texte(ref.loc[g_ref[k][0]]), "", "",
+                          _lignes(g_ref[k]), "Pour information"])
+
+    doublons = {OCEAN: 0, REFERENTIEL: 0}
+    for cote, g, s in ((OCEAN, g_oc, ocean), (REFERENTIEL, g_ref, ref)):
+        for k, lignes in g.items():
+            if len(lignes) > 1:
+                doublons[cote] += 1
+                l_oc, l_ref = (_lignes(lignes), "") if cote == OCEAN else ("", _lignes(lignes))
+                anomalies.append([A_DOUBLON, cote, _texte(s.loc[lignes[0]]), l_oc, "", l_ref,
+                                  f"{len(lignes)} occurrences"])
+
+    suspects = {OCEAN: 0, REFERENTIEL: 0}
+    for cote, s in ((OCEAN, ocean), (REFERENTIEL, ref)):
+        usuelles = formes_usuelles(s.tolist())
+        for ligne, v in s.items():
+            motifs = defauts_valeur(v, usuelles)
+            if motifs:
+                suspects[cote] += 1
+                l_oc, l_ref = (str(ligne), "") if cote == OCEAN else ("", str(ligne))
+                anomalies.append([A_SUSPECT, cote, _texte(v), l_oc, "", l_ref, " ; ".join(motifs)])
+
+    statuts = pd.DataFrame(lignes_statut, columns=["Code OCEAN", "Lignes OCEAN", "Statut",
+                                                   "Code référentiel", "Lignes référentiel"])
+    n = len(g_oc)
+    nb = statuts["Statut"].value_counts()
+    synthese = {
+        "Lignes OCEAN": len(ocean), "Codes OCEAN distincts": n,
+        "Trouvés": int(nb.get(TROUVE, 0)), "Trouvés à un format près": int(nb.get(FORMAT_DIFFERENT, 0)),
+        "Absents du référentiel": int(nb.get(ABSENT, 0)),
+        "Lignes référentiel": len(ref), "Codes référentiel distincts": len(g_ref),
+        "Seulement dans le référentiel": len(ref_seuls),
+        "Codes en doublon OCEAN": doublons[OCEAN], "Codes en doublon référentiel": doublons[REFERENTIEL],
+        "Valeurs vides ou suspectes OCEAN": suspects[OCEAN],
+        "Valeurs vides ou suspectes référentiel": suspects[REFERENTIEL],
+        "Taux de conformité": (int(nb.get(TROUVE, 0)) / n) if n else 0.0,
+    }
+    return Comparaison(statuts, pd.DataFrame(anomalies, columns=COLONNES_ANOMALIES), synthese)
+
+
+def codes_absents(comp: Comparaison) -> set[str]:
+    """Codes OCEAN (clé exacte) absents du référentiel."""
+    st = comp.statuts
+    return {cle_exacte(c) for c in st.loc[st["Statut"] == ABSENT, "Code OCEAN"]}
+
+
+def planteurs_absents(planteurs: pd.DataFrame, col_code: str, absents: dict[str, set[str]],
+                      parents: pd.Series | None = None) -> pd.DataFrame:
+    """Lignes d'origine des planteurs OCEAN absents de TOUS les référentiels donnés (à la fois).
+    absents : {référentiel: clés exactes absentes} ; parents : code planteur de chaque plantation OCEAN.
+    Colonnes : ligne Excel, colonnes d'origine, « Absent de » (ex. « RA et FT »), nombre de plantations."""
+    communs = set.intersection(*map(set, absents.values())) if absents else set()
+    cles = planteurs[col_code].map(cle_exacte)
+    out = planteurs[cles.isin(communs)].copy()
+    cles = cles[out.index]
+    out["Absent de"] = " et ".join(absents)
+    if parents is not None:
+        nb = Counter(cle_exacte(v) for v in parents)
+        out["Plantations dans OCEAN"] = [nb.get(k, 0) for k in cles]
+    out.index.name = "Ligne OCEAN"
+    return out.reset_index()
+
+
+MOTIF_SANS_PLANTATION = "Sans plantation dans OCEAN"
+
+
+def retraits_registre(planteurs: pd.DataFrame, col_code: str, absents: set[str], motif_absent: str,
+                      parents: pd.Series) -> tuple[pd.DataFrame, list[int]]:
+    """Planteurs à retirer du registre OCEAN, et lignes de plantations qui partent avec eux.
+
+    1. les planteurs absents des référentiels (clés exactes `absents`) ;
+    2. parmi les planteurs restants, ceux qui n'ont aucune plantation (chaque planteur gardé doit en avoir).
+    planteurs : onglet des planteurs (index = ligne Excel) ; parents : code planteur de chaque plantation
+    (index = ligne Excel). Renvoie (retraits : lignes d'origine + « Motif du retrait », lignes de plantations)."""
+    cles = planteurs[col_code].map(cle_exacte)
+    cles_parents = parents.map(cle_exacte)
+    retire_absent = cles.isin(absents)
+    plantations_retirees = cles_parents[cles_parents.isin(set(cles[retire_absent]))].index.tolist()
+    restantes = set(cles_parents.drop(plantations_retirees))
+    sans_plantation = ~retire_absent & ~cles.isin(restantes)
+    out = planteurs[retire_absent | sans_plantation].copy()
+    out["Motif du retrait"] = [motif_absent if retire_absent[i] else MOTIF_SANS_PLANTATION for i in out.index]
+    out.index.name = "Ligne OCEAN"
+    return out.reset_index(), plantations_retirees
+
+
+def comparer_nombres(ocean_parents: pd.Series, ref_parents: pd.Series) -> pd.DataFrame:
+    """Nombre de plantations par planteur, OCEAN contre référentiel (seulement les écarts).
+    Chaque Series contient le code planteur de chaque ligne de plantation."""
+    def _compte(s: pd.Series) -> dict[str, tuple[str, int]]:
+        c: dict[str, list] = {}
+        for v in s:
+            k = cle_exacte(v)
+            if k:
+                c.setdefault(k, [_texte(v), 0])[1] += 1
+        return {k: (b, n) for k, (b, n) in c.items()}
+
+    c_oc, c_ref = _compte(ocean_parents), _compte(ref_parents)
+    lignes = []
+    for k in sorted(set(c_oc) | set(c_ref)):
+        n_oc, n_ref = c_oc.get(k, ("", 0))[1], c_ref.get(k, ("", 0))[1]
+        if n_oc != n_ref:
+            lignes.append({"Code planteur": (c_oc.get(k) or c_ref.get(k))[0],
+                           "Plantations OCEAN": n_oc, "Unités référentiel": n_ref, "Écart": n_oc - n_ref})
+    return pd.DataFrame(lignes, columns=["Code planteur", "Plantations OCEAN", "Unités référentiel", "Écart"])
