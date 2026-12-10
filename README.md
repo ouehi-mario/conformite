@@ -12,14 +12,16 @@ Les fichiers sources ne sont jamais modifiés : chaque traitement produit une co
 
 | Page | Rôle |
 |---|---|
-| **Suivi des livraisons** | Compare les livraisons (lots d'export) au registre : taux de livraison, dépassements, hors registre, anomalies. |
-| **Contrôle registre** | Vérifie si les producteurs qui ont livré sont dans le registre. Liste les livreurs hors registre (avec le code suggéré), les planteurs du registre sans livraison et le bilan par lot. |
+| **1. Référentiels RA / FT** | |
+| **Registre RA (GMR)** / **Registre Fairtrade** | Affichent les onglets d'origine sans modification, et permettent de les exporter. |
+| **2. Registre OCEAN** | |
 | **Conformité RA / FT** | Vérifie si les codes planteurs et plantations du registre OCEAN sont dans les référentiels RA et FT : absents, doublons, codes suspects, nombre d'unités par planteur. Exporte le rapport, les planteurs absents du RA et du FT, et le nouveau registre sans les planteurs retirés. |
 | **Compléter le registre** | Ajoute au registre les colonnes de `REFERENCE_REGISTRE_OCEAN.xlsx` qui lui manquent, et les remplit. Une option remplace Aire, Rendement et Estimation de « Per farm » par les valeurs FT, sinon RA. Exporte le registre enrichi ou un nouveau registre au format de la référence. |
+| **Registre** | Consultation du registre, filtres et contrôles de saisie. |
+| **3. Livraisons** | |
+| **Livraisons** | Consultation des lignes de livraison, filtres et contrôles de saisie. |
+| **Contrôle registre** | Vérifie si les producteurs qui ont livré sont dans le registre. Liste les livreurs hors registre (avec le code suggéré), les planteurs du registre sans livraison et le bilan par lot. |
 | **SUIVI TRACA 25-26** | Reproduit la feuille de suivi : une ligne par planteur, un bloc par chargement. |
-| **Registre** / **Livraisons** | Consultation, filtres et contrôles de saisie. |
-| **Registre RA (GMR)** / **Registre Fairtrade** | Affichent les onglets d'origine sans modification, et permettent de les exporter. |
-| **Remplissage par planteur** | Remplit la feuille « par planteur » à partir de « par plantation ». Aussi disponible en Tkinter. |
 
 ## Installation et lancement
 

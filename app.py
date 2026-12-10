@@ -1,4 +1,4 @@
-"""Point d'entrée : outils de traçabilité cacao (remplissage registre + suivi des livraisons)."""
+"""Point d'entrée : outils de traçabilité cacao (contrôle des livreurs, conformité et complétion du registre)."""
 
 from pathlib import Path
 
@@ -58,79 +58,72 @@ st.html("""
 </style>
 """)
 
+# Menu dans l'ordre du traitement : référentiels -> registre (contrôle, complétion) -> livraisons.
 page = st.navigation(
-    [
-        st.Page(
-            "traca/presentation/streamlit/pages/suivi.py",
-            title="Suivi des livraisons",
-            icon=":material/local_shipping:",
-            default=True,
-            help="Compare les livraisons (lots d'export) au registre des planteurs : taux de "
-                 "livraison, dépassements, hors registre et anomalies.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/controle_registre.py",
-            title="Contrôle registre",
-            icon=":material/person_search:",
-            help="Les producteurs qui ont livré sont-ils dans le registre ? Liste des livreurs hors "
-                 "registre, code du registre suggéré, détail de leurs livraisons et bilan par lot.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/conformite.py",
-            title="Conformité RA / FT",
-            icon=":material/fact_check:",
-            help="Les codes planteurs et plantations du registre OCEAN sont-ils dans les référentiels "
-                 "Rainforest Alliance et Fairtrade ? Absents, doublons, codes suspects, nombre d'unités.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/completion.py",
-            title="Compléter le registre",
-            icon=":material/playlist_add:",
-            help="Ajoute au registre OCEAN les colonnes de la référence (REFERENCE_REGISTRE_OCEAN) qui lui "
-                 "manquent, et les remplit ; les colonnes déjà présentes ne sont pas touchées.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/suivi_traca.py",
-            title="SUIVI TRACA 25-26",
-            icon=":material/table_view:",
-            help="Reproduction de la feuille « SUIVI TRACA 25-26 » : une ligne par planteur, un bloc "
-                 "par chargement (date, poids, sacs, N° BA). Sacs et N° BA se saisissent ici.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/registre.py",
-            title="Registre",
-            icon=":material/groups:",
-            help="Registre des planteurs (tableau Par_planteur) : surfaces, estimations, sections, "
-                 "avec contrôles de saisie et répartition par section.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/livraisons.py",
-            title="Livraisons",
-            icon=":material/inventory_2:",
-            help="Lignes de livraison (tableau OCEAN) : filtres par lot, exportateur et période, "
-                 "contrôles (hors registre, doublons, Farm_ID) et synthèses.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/gmr.py",
-            title="Registre RA (GMR)",
-            icon=":material/eco:",
-            help="Registre des membres du groupe Rainforest Alliance (annexe S13) : onglets 1. exploitation "
-                 "agricole, 2. produit agricole certifié et 3. unité agricole, restitués sans modification.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/fairtrade.py",
-            title="Registre Fairtrade",
-            icon=":material/handshake:",
-            help="Registre Fairtrade : onglets « Producteurs » et « Plantations », restitués sans modification.",
-        ),
-        st.Page(
-            "traca/presentation/streamlit/pages/remplissage.py",
-            title="Remplissage par planteur",
-            icon=":material/table_edit:",
-            help="Remplit la feuille « par planteur » à partir de « par plantation » et "
-                 "produit un nouveau fichier Excel.",
-        ),
-    ],
+    {
+        "1. Référentiels RA / FT": [
+            st.Page(
+                "traca/presentation/streamlit/pages/gmr.py",
+                title="Registre RA (GMR)",
+                icon=":material/eco:",
+                help="Registre des membres du groupe Rainforest Alliance (annexe S13) : onglets 1. exploitation "
+                     "agricole, 2. produit agricole certifié et 3. unité agricole, restitués sans modification.",
+            ),
+            st.Page(
+                "traca/presentation/streamlit/pages/fairtrade.py",
+                title="Registre Fairtrade",
+                icon=":material/handshake:",
+                help="Registre Fairtrade : onglets « Producteurs » et « Plantations », restitués sans modification.",
+            ),
+        ],
+        "2. Registre OCEAN": [
+            st.Page(
+                "traca/presentation/streamlit/pages/conformite.py",
+                title="Conformité RA / FT",
+                default=True,
+                icon=":material/fact_check:",
+                help="Les codes planteurs et plantations du registre OCEAN sont-ils dans les référentiels "
+                     "Rainforest Alliance et Fairtrade ? Absents, doublons, codes suspects, nombre d'unités.",
+            ),
+            st.Page(
+                "traca/presentation/streamlit/pages/completion.py",
+                title="Compléter le registre",
+                icon=":material/playlist_add:",
+                help="Ajoute au registre OCEAN les colonnes de la référence (REFERENCE_REGISTRE_OCEAN) qui lui "
+                     "manquent, et les remplit ; les colonnes déjà présentes ne sont pas touchées.",
+            ),
+            st.Page(
+                "traca/presentation/streamlit/pages/registre.py",
+                title="Registre",
+                icon=":material/groups:",
+                help="Registre des planteurs (tableau Par_planteur) : surfaces, estimations, sections, "
+                     "avec contrôles de saisie et répartition par section.",
+            ),
+        ],
+        "3. Livraisons": [
+            st.Page(
+                "traca/presentation/streamlit/pages/livraisons.py",
+                title="Livraisons",
+                icon=":material/inventory_2:",
+                help="Lignes de livraison (tableau OCEAN) : filtres par lot, exportateur et période, "
+                     "contrôles (hors registre, doublons, Farm_ID) et synthèses.",
+            ),
+            st.Page(
+                "traca/presentation/streamlit/pages/controle_registre.py",
+                title="Contrôle registre",
+                icon=":material/person_search:",
+                help="Les producteurs qui ont livré sont-ils dans le registre ? Liste des livreurs hors "
+                     "registre, code du registre suggéré, détail de leurs livraisons et bilan par lot.",
+            ),
+            st.Page(
+                "traca/presentation/streamlit/pages/suivi_traca.py",
+                title="SUIVI TRACA 25-26",
+                icon=":material/table_view:",
+                help="Reproduction de la feuille « SUIVI TRACA 25-26 » : une ligne par planteur, un bloc "
+                     "par chargement (date, poids, sacs, N° BA). Sacs et N° BA se saisissent ici.",
+            ),
+        ],
+    },
     position="sidebar",  # menu vertical à gauche, comme le modèle
 )
 
