@@ -1,4 +1,4 @@
-"""Cas d'usage : suivi des livraisons (calcul + export Excel) et contrôles par rapport au registre."""
+"""Cas d'usage : livraisons et contrôles par rapport au registre (livreurs hors registre, sans livraison)."""
 
 from __future__ import annotations
 
@@ -9,16 +9,7 @@ from traca.domaine.controle_registre import (HORS_REGISTRE, hors_registre_par_lo
                                             verifier_registre)
 from traca.domaine.livraisons import lignes_avec_controles
 from traca.domaine.registre import registre_avec_controles
-from traca.domaine.suivi import BASE_MAX, compute
 from traca.infrastructure.excel import exports
-from traca.infrastructure.excel.export_suivi import to_excel
-
-
-def calculer_suivi(reg: pd.DataFrame, liv: pd.DataFrame, base: str = BASE_MAX, seuil: float = 0.70,
-                   dedupe: bool = False) -> tuple[dict[str, pd.DataFrame], bytes]:
-    """Résultat du suivi (planteurs, lots, sections, anomalies, indicateurs) et son export Excel."""
-    res = compute(reg, liv, base, seuil, dedupe)
-    return res, to_excel(res)
 
 
 def controler_livreurs(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:

@@ -16,7 +16,7 @@ import openpyxl
 import pandas as pd
 
 from traca.domaine.codes import _norm_header, _texte, clean_code
-from traca.domaine.colonnes import AIRES, CODES_PLANTEUR, NOMS
+from traca.domaine.colonnes import AIRES, CODES_PLANTEUR, LIV_COLS, NOMS
 from traca.domaine.livraisons import prepare_livraison
 from traca.domaine.registre import _agreger_plantations, _est_par_plantation, prepare_registre
 
@@ -24,14 +24,26 @@ from traca.domaine.registre import _agreger_plantations, _est_par_plantation, pr
 warnings.filterwarnings("ignore", message="Conditional Formatting extension", module="openpyxl")
 
 
-def _table_frame(ws, ref: str | None) -> pd.DataFrame:
+def _table_frame(ws, ref: str | None, totaux: int = 0, entete: int = 0) -> pd.DataFrame:
+    """Tableau d'une feuille (ou de la plage `ref` d'un tableau Excel). totaux : lignes de total du
+    tableau, retirées ; entete : nombre de lignes au-dessus de l'en-tête. Les valeurs gardent leur type
+    d'origine (un code 123 ne devient pas 123.0 à cause d'une case vide)."""
     rows = list(ws[ref] if ref else ws.iter_rows())
-    values = [[c.value for c in r] for r in rows]
+    if totaux:
+        rows = rows[:-totaux]
+    values = [[c.value for c in r] for r in rows[entete:]]
     values = [v for v in values if any(x is not None for x in v)]
     if not values:
         return pd.DataFrame()
     header = [str(h).strip() if h is not None else f"col{i}" for i, h in enumerate(values[0])]
-    return pd.DataFrame(values[1:], columns=header)
+    return pd.DataFrame(values[1:], columns=header, dtype=object)
+
+
+def _ref_tableau(ws, nom: str | None = None) -> tuple[str | None, int]:
+    """Plage et nombre de lignes de total du tableau `nom` (ou du seul tableau de la feuille)."""
+    t = ws.tables.get(nom) if nom and nom in ws.tables else (
+        next(iter(ws.tables.values())) if len(ws.tables) == 1 else None)
+    return (t.ref, int(t.totalsRowCount or 0)) if t is not None else (None, 0)
 
 
 def _read_sheet(wb, names: list[str], table: str | None = None) -> pd.DataFrame:
@@ -41,12 +53,7 @@ def _read_sheet(wb, names: list[str], table: str | None = None) -> pd.DataFrame:
         ws = next((w for w in wb.worksheets if table in w.tables), None)
     if ws is None:
         raise ValueError(f"Feuille introuvable : {' / '.join(names)}")
-    ref = None
-    if table and table in ws.tables:
-        ref = ws.tables[table].ref
-    elif len(ws.tables) == 1:
-        ref = next(iter(ws.tables.values())).ref
-    return _table_frame(ws, ref)
+    return _table_frame(ws, *_ref_tableau(ws, table))
 
 
 def load_oceantrace(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -86,11 +93,14 @@ def _noms_du_classeur(wb) -> dict[str, str]:
 
 
 def default_registre_sheet(names: list[str]) -> str:
-    """Feuille proposée par défaut : « par planteur » / « Registre », sinon la première."""
-    for want in ("par planteur", "registre", "per farmer", "per farm"):
-        for n in names:
-            if _norm_header(n) == want:
-                return n
+    """Feuille proposée par défaut : « par planteur » / « Registre » / « Per farmer » (nom exact, puis début
+    du nom : « par planteur 25-26 »), sinon la première."""
+    for exact in (True, False):
+        for want in ("par planteur", "registre", "per farmer", "per farm"):
+            for n in names:
+                k = _norm_header(n)
+                if k == want if exact else k.startswith(want + " "):
+                    return n
     return names[0]
 
 
@@ -112,16 +122,14 @@ def load_registre_file(data: bytes, sheet: str | None = None) -> pd.DataFrame:
     if sheet is None:
         sheet = default_registre_sheet(wb.sheetnames)
     ws = wb[sheet]
-    ref = None
-    if "Par_planteur" in ws.tables:
-        ref = ws.tables["Par_planteur"].ref
-    elif len(ws.tables) == 1:
-        ref = next(iter(ws.tables.values())).ref
-    raw = _table_frame(ws, ref)
+    raw = _table_frame(ws, *_ref_tableau(ws, "Par_planteur"))
     heads = {_norm_header(c) for c in raw.columns}
-    if heads & CODES_PLANTEUR and not heads & AIRES:
-        # feuille « par producteur » sans surfaces (ex. « Per farmer ») : surfaces prises dans la
-        # feuille par plantation du même classeur, s'il y en a une
+    cols_aire = [c for c in raw.columns if _norm_header(c) in AIRES]
+    aires_vides = not cols_aire or all(raw[c].map(lambda v: v is None or str(v).strip() == "").all()
+                                       for c in cols_aire)
+    if heads & CODES_PLANTEUR and aires_vides:
+        # feuille « par producteur » sans surfaces (colonne absente ou vide, ex. « par planteur » pas encore
+        # rempli) : surfaces prises dans la feuille par plantation du même classeur, s'il y en a une
         autre = next((w for w in wb.worksheets if w is not ws
                       and set(_entete(w)) & CODES_PLANTEUR and set(_entete(w)) & AIRES), None)
         if autre is not None:
@@ -142,29 +150,63 @@ def load_registre_file(data: bytes, sheet: str | None = None) -> pd.DataFrame:
     return reg
 
 
+# Colonnes qui font reconnaître une feuille de livraison (nom exact) : un code planteur ou plantation,
+# un poids, et un lot ou une date. Les exports de l'application (colonne « Au registre ») sont écartés.
+_LIV_CODES = {_norm_header(c) for k in ("farmer_id", "farm_id") for c in LIV_COLS[k]}
+_LIV_POIDS = {_norm_header(c) for c in LIV_COLS["poids"]}
+_LIV_LOT_DATE = {_norm_header(c) for k in ("lot", "date") for c in LIV_COLS[k]}
+_EXPORT_APPLI = {"au registre"}
+
+
+def _ligne_entete_livraison(ws, max_lignes: int = 10) -> int | None:
+    """Indice (0 = 1re ligne) de la ligne d'en-tête d'une feuille de livraison, None si ce n'en est pas une."""
+    for i, row in enumerate(ws.iter_rows(max_row=max_lignes, values_only=True)):
+        head = {_norm_header(c) for c in row if c is not None}
+        if head & _LIV_CODES and head & _LIV_POIDS and head & _LIV_LOT_DATE:
+            return None if head & _EXPORT_APPLI else i
+    return None
+
+
+def _feuilles_livraison(wb) -> list[pd.DataFrame]:
+    """Toutes les feuilles de livraison d'un classeur (tableau « Tableau1 » en priorité)."""
+    frames = []
+    for ws in wb.worksheets:
+        if "Tableau1" in ws.tables:
+            frames.append(_table_frame(ws, *_ref_tableau(ws, "Tableau1")))
+            continue
+        i = _ligne_entete_livraison(ws)
+        if i is None:
+            continue
+        ref, totaux = _ref_tableau(ws)
+        frames.append(_table_frame(ws, ref, totaux) if ref and i == 0 else _table_frame(ws, None, entete=i))
+    return [f for f in frames if not f.empty]
+
+
 def load_livraison_files(files: list[tuple[str, bytes]]) -> pd.DataFrame:
     """Concatène les fichiers de livraison (format OCEAN « Tableau1 » ou « Fiche Livraison »).
-    Chaque fichier est lu et renommé séparément : on peut mélanger les deux formats."""
+    Chaque feuille est lue et renommée séparément : on peut mélanger les deux formats. Un fichier
+    illisible ou sans feuille de livraison est écarté (liv.attrs["ignores"]) sans bloquer les autres."""
     frames, ignores, sans_code = [], [], []
     for name, data in files:
-        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
-        ws = next((w for w in wb.worksheets if "Tableau1" in w.tables), None)
-        if ws is None:  # sinon : la feuille dont l'en-tête contient un code planteur
-            ws = next((w for w in wb.worksheets
-                       if any(_norm_header(c.value) in ("farmer_id", "code planteur") for c in w[1])),
-                      wb.worksheets[0])
-        ref = ws.tables["Tableau1"].ref if "Tableau1" in ws.tables else None
-        df = _table_frame(ws, ref)
-        if df.empty:
-            ignores.append(f"{name} (vide)")
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+        except Exception as exc:  # noqa: BLE001 - fichier abîmé ou pas un classeur Excel
+            ignores.append(f"{name} (illisible : {type(exc).__name__})")
             continue
-        df.insert(0, "Source.Name", name)
-        liv = prepare_livraison(df)
-        sans_code += liv.attrs.get("sans_code", [])
-        if liv.empty:
-            ignores.append(f"{name} (colonnes non reconnues)")
+        feuilles = _feuilles_livraison(wb)
+        if not feuilles:
+            ignores.append(f"{name} (aucune feuille de livraison : colonnes code, poids et lot/date "
+                           "attendues)")
             continue
-        frames.append(liv)
+        for df in feuilles:
+            if "Source.Name" in df.columns:  # fichier compilé : le fichier d'origine est déjà indiqué
+                df["Source.Name"] = df["Source.Name"].where(df["Source.Name"].notna(), name)
+            else:
+                df.insert(0, "Source.Name", name)
+            liv = prepare_livraison(df)
+            sans_code += liv.attrs.get("sans_code", [])
+            if not liv.empty:
+                frames.append(liv)
     if not frames:
         raise ValueError("Aucune donnée de livraison reconnue dans les fichiers fournis"
                          + (f" : {', '.join(ignores)}" if ignores else "."))

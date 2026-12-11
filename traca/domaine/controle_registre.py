@@ -131,7 +131,7 @@ def planteurs_sans_livraison(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFra
     cols = ["Code planteur", "Nom", "Section", "Genre", "Surface (ha)", "Plantations", "Estimation (kg)"]
     if reg.empty:
         return pd.DataFrame(columns=cols)
-    livres = set(liv["farmer_id"]) if len(liv) else set()
+    livres = set(liv.loc[liv["poids"] > 0, "farmer_id"]) if len(liv) else set()  # livraison à 0 kg : non livré
     d = reg[~reg["code"].isin(livres)].drop_duplicates("code")
     out = pd.DataFrame({
         "Code planteur": d["code_brut"].where(d["code_brut"] != "", d["code"]),

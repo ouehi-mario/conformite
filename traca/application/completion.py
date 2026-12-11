@@ -11,9 +11,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from traca.domaine.completion import (SRC_FT, SRC_OCEAN, SRC_RA, Referentiels, colonnes_manquantes,
-                                      completer_plantations, completer_planteurs, norm)
+from traca.domaine.completion import (SRC_FT, SRC_OCEAN, SRC_RA, Referentiels, colonne_vide, colonnes_manquantes,
+                                      completer_plantations, completer_planteurs)
 from traca.domaine.conformite import cle_exacte
+from traca.domaine.entetes import canon, norm, synonymes
 from traca.infrastructure import fichiers
 from traca.infrastructure.excel.ajout_colonnes import NouvelleColonne, ajouter_colonnes
 from traca.infrastructure.excel.conformite import lire_onglets, trouver_colonne, trouver_onglet
@@ -27,6 +28,11 @@ ONGLET_PLANTATIONS, ONGLET_PLANTEURS = "Per farm", "Per farmer"
 # Colonnes déjà présentes dont les valeurs sont REMPLACÉES par celles des référentiels (FT, sinon RA).
 REMPLACEMENTS = {ONGLET_PLANTATIONS: ("Aire (Ha)", "Rendement moyen (kg/ha)", "Estimation moyenne (kg)")}
 REMPLACEE = "Remplacée (FT, sinon RA)"
+AJOUTEE = "Ajoutée"
+REMPLIE = "Présente mais vide : remplie"
+RECALCULEE = "Recalculée (somme de Per farm)"
+# Colonnes de « Per farmer » recalculées quand la colonne de « Per farm » dont elles dépendent a été remplacée.
+RECALCULS = {"Total area (ha)": "Aire (Ha)"}
 
 
 def _octets(source: bytes | str | Path) -> bytes:
@@ -47,9 +53,10 @@ def lire_reference(reference: bytes | str | Path) -> dict[str, list[str]]:
 
 
 def _colonne(df: pd.DataFrame, *candidats: str) -> str | None:
+    """Première colonne trouvée parmi les candidats et leurs équivalents français / anglais."""
     for c in candidats:
         try:
-            return trouver_colonne(df.columns, c)
+            return trouver_colonne(df.columns, *synonymes(c))
         except ValueError:
             continue
     return None
@@ -74,8 +81,10 @@ def lire_referentiels(ft: bytes | str | Path | None, ra: bytes | str | Path | No
         e = r["1. l'exploitation agricole"].tableau
         refs.ra_planteurs = {cle_exacte(v) for v in e[trouver_colonne(e.columns, "1. Identifiant interne")]} - {""}
         p = r["2. Produit agricole certifié"].tableau
-        cp, cs, ce = (trouver_colonne(p.columns, x) for x in ("1. Identifiant interne", "4, Superficie",
-                                                              "5. Estimation totale"))
+        # « 4. Superficie… » s'écrit aussi « 4, Superficie… » selon les registres RA
+        cp = trouver_colonne(p.columns, "1. Identifiant interne")
+        cs = trouver_colonne(p.columns, "4. Superficie", "4, Superficie")
+        ce = trouver_colonne(p.columns, "5. Estimation totale", "5, Estimation totale")
         for _, row in p.iterrows():
             k = cle_exacte(row[cp])
             if not k:
@@ -88,10 +97,13 @@ def lire_referentiels(ft: bytes | str | Path | None, ra: bytes | str | Path | No
         u = r["3. Unité agricole"].tableau
         cu, la, lo = (trouver_colonne(u.columns, x) for x in ("2. Identifiant d'unite agricole", "4. Latitude",
                                                               "5. Longitude"))
+        cpu = trouver_colonne(u.columns, "1. Identifiant interne")
+        csu = _colonne(u, "3. Superficie de l'unite", "3, Superficie de l'unite")
         for _, row in u.iterrows():
             k = cle_exacte(row[cu])
             if k:
-                refs.ra_unites[k] = {"latitude": row[la], "longitude": row[lo]}
+                refs.ra_unites[k] = {"latitude": row[la], "longitude": row[lo],
+                                     "superficie": row[csu] if csu else None, "planteur": cle_exacte(row[cpu])}
     return refs
 
 
@@ -125,14 +137,14 @@ def au_format_reference(registre: bytes | str | Path, reference: bytes | str | P
                           "Colonnes vides (absentes du registre)": ", ".join(entetes),
                           "Colonnes du registre non reprises": ""})
             continue
-        par_norm = {norm(c): c for c in tab.columns}
-        df = pd.DataFrame({h: (tab[par_norm[norm(h)]] if norm(h) in par_norm else None) for h in entetes},
+        par_norm = {canon(c): c for c in tab.columns}  # « Farm Code » remplit « Code Plantation », etc.
+        df = pd.DataFrame({h: (tab[par_norm[canon(h)]] if canon(h) in par_norm else None) for h in entetes},
                           index=tab.index)
         df = df[df.notna().any(axis=1)]
         sortie[trouver_onglet(titres_ref, t)] = df
-        reprises = {par_norm[norm(h)] for h in entetes if norm(h) in par_norm}
+        reprises = {par_norm[canon(h)] for h in entetes if canon(h) in par_norm}
         bilan.append({"Onglet": t, "Lignes": len(df), "Colonnes de la référence": len(entetes),
-                      "Colonnes vides (absentes du registre)": ", ".join(h for h in entetes if norm(h) not in par_norm),
+                      "Colonnes vides (absentes du registre)": ", ".join(h for h in entetes if canon(h) not in par_norm),
                       "Colonnes du registre non reprises": ", ".join(str(c) for c in tab.columns if c not in reprises)})
     return remplir_reference(ref_data, sortie), pd.DataFrame(bilan)
 
@@ -184,22 +196,24 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
         if norm(t) != norm(ONGLET_PLANTATIONS) or t not in feuilles or not (pl_planteur and pl_code):
             continue
         for c in colonnes:
-            try:
-                nom = trouver_colonne(pl.columns, c)
-            except ValueError:
+            nom = _colonne(pl, c)
+            if nom is None:
                 continue
             lettre = get_column_letter(list(pl.columns).index(nom) + 1)
             col = completer_plantations(c, pl, pl_code, pl_planteur, refs)
             modifiees = {l: v for l, v in col.valeurs.items() if not _egal(pl.at[l, nom], v)}
             cellules.setdefault(exacts[t], {}).update({f"{lettre}{l}": v for l, v in modifiees.items()})
-            remplacees[(t, norm(c))] = {"col": col, "modifiees": len(modifiees), "lignes": len(pl)}
+            remplacees[(t, canon(c))] = {"col": col, "modifiees": len(modifiees), "lignes": len(pl)}
     if cellules:
         data = remplacer_cellules(data, cellules)
         feuilles = lire_onglets(data, {t: 1 for t in ref if exacts[t]})
         pl, pl_planteur, pl_code = _plantations(feuilles)
 
-    # 2. complétion : colonnes de la référence absentes du registre
-    rapport, ajouts = [], {}
+    # 2. complétion : colonnes de la référence absentes du registre, ou présentes mais entièrement vides.
+    # « Per farm » est traité d'abord ; ses valeurs calculées sont reportées dans `pl`, pour que
+    # « Per farmer » soit calculé sur les plantations complétées.
+    rapport, ajouts, remplissages = [], {}, {}
+    pl = pl.copy()
     for t, entetes in ref.items():
         if not exacts[t]:
             rapport += [{"Onglet": t, "Colonne de la référence": c, "Statut": "Onglet absent du registre : non traité"}
@@ -208,8 +222,8 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
         tab = feuilles[t].tableau
         manquantes = set(colonnes_manquantes(entetes, list(tab.columns)))
         for c in entetes:
-            if (t, norm(c)) in remplacees:
-                r = remplacees[(t, norm(c))]
+            if (t, canon(c)) in remplacees:
+                r = remplacees[(t, canon(c))]
                 src = pd.Series(list(r["col"].sources.values()), dtype=object)
                 rapport.append({
                     "Onglet": exacts[t], "Colonne de la référence": c, "Statut": REMPLACEE,
@@ -218,9 +232,29 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                     "Lignes sans valeur": r["lignes"] - len(r["col"].valeurs),
                     "dont FT": int((src == SRC_FT).sum()), "dont RA": int((src == SRC_RA).sum())})
                 continue
+            existante = None
             if c not in manquantes:
-                rapport.append({"Onglet": exacts[t], "Colonne de la référence": c, "Statut": "Déjà présente : inchangée"})
-                continue
+                existante = _colonne(tab, c)
+                source = next((s for k, s in RECALCULS.items() if canon(k) == canon(c)), None)
+                if (existante is not None and norm(t) == norm(ONGLET_PLANTEURS) and pl_planteur and source
+                        and remplacees.get((ONGLET_PLANTATIONS, canon(source)), {}).get("modifiees")):
+                    # ex. Total area = somme des aires de Per farm, après leur remplacement (règle validée)
+                    code = _colonne(tab, "Farmer Code", "Code Producteur", "Code planteur")
+                    col = completer_planteurs(c, tab, code, pl, pl_planteur, pl_code, refs)
+                    modifiees = {l: v for l, v in col.valeurs.items() if not _egal(tab.at[l, existante], v)}
+                    lettre = get_column_letter(list(tab.columns).index(existante) + 1)
+                    remplissages.setdefault(exacts[t], {}).update({f"{lettre}{l}": v for l, v in modifiees.items()})
+                    rapport.append({
+                        "Onglet": exacts[t], "Colonne de la référence": c, "Statut": RECALCULEE,
+                        "Règle": col.regle + f" ; recalculée car « {source} » de Per farm a été remplacée",
+                        "Cellules remplies": len(col.valeurs), "Valeurs modifiées": len(modifiees),
+                        "Lignes sans valeur": len(tab) - len(col.valeurs),
+                        "dont Per farm": len(col.valeurs)})
+                    continue
+                if existante is None or not colonne_vide(tab[existante]):
+                    rapport.append({"Onglet": exacts[t], "Colonne de la référence": c,
+                                    "Statut": "Déjà présente : inchangée"})
+                    continue
             if norm(t) == norm(ONGLET_PLANTEURS) and pl_planteur:
                 code = _colonne(tab, "Farmer Code", "Code Producteur", "Code planteur")
                 col = completer_planteurs(c, tab, code, pl, pl_planteur, pl_code, refs)
@@ -230,9 +264,20 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                 col = None
             valeurs = col.valeurs if col else {}
             sources = pd.Series(list(col.sources.values()) if col else [], dtype=object)
-            ajouts.setdefault(exacts[t], []).append(NouvelleColonne(c, valeurs))
+            if existante is None:
+                ajouts.setdefault(exacts[t], []).append(NouvelleColonne(c, valeurs))
+            else:  # colonne présente mais vide : remplie en place (en-tête et style d'origine gardés)
+                lettre = get_column_letter(list(tab.columns).index(existante) + 1)
+                remplissages.setdefault(exacts[t], {}).update({f"{lettre}{l}": v for l, v in valeurs.items()})
+            if norm(t) == norm(ONGLET_PLANTATIONS) and valeurs:
+                cible = existante or c
+                if cible not in pl.columns:
+                    pl[cible] = None
+                pl[cible] = pl[cible].astype(object)
+                for l, v in valeurs.items():
+                    pl.at[l, cible] = v
             rapport.append({
-                "Onglet": exacts[t], "Colonne de la référence": c, "Statut": "Ajoutée",
+                "Onglet": exacts[t], "Colonne de la référence": c, "Statut": AJOUTEE if existante is None else REMPLIE,
                 "Règle": col.regle if col else "Pas de règle : colonne laissée vide",
                 "Cellules remplies": len(valeurs), "Lignes sans valeur": len(tab) - len(valeurs),
                 "dont FT": int((sources == SRC_FT).sum()) if len(sources) else 0,
@@ -242,4 +287,6 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
     cols = ["Onglet", "Colonne de la référence", "Statut", "Règle", "Cellules remplies", "Valeurs modifiées",
             "Lignes sans valeur",
             "dont FT", "dont RA", "dont FT et RA", "dont Per farm"]
+    if remplissages:
+        data = remplacer_cellules(data, remplissages)
     return ResultatCompletion(ajouter_colonnes(data, ajouts), pd.DataFrame(rapport).reindex(columns=cols))

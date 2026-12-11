@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from traca.domaine.conformite import (Comparaison, codes_absents, comparer, comparer_nombres, planteurs_absents,
+from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, Comparaison, cle_exacte,
+                                      codes_absents, comparer, comparer_nombres, planteurs_absents,
                                       retraits_registre)
+from traca.domaine.entetes import synonymes
 from traca.infrastructure import fichiers
 from traca.infrastructure.excel.conformite import (exporter_conformite, exporter_tableaux, lire_onglets,
                                                    trouver_colonne)
@@ -93,6 +95,7 @@ class Resultat:
     absents: pd.DataFrame | None = None    # planteurs OCEAN absents à la fois des référentiels contrôlés
     retraits: pd.DataFrame | None = None   # planteurs à retirer du nouveau registre (absents + sans plantation)
     plantations_retirees: list[int] = field(default_factory=list)  # lignes Excel de « Per farm »
+    plantations_detail: pd.DataFrame | None = None  # plantations retirées : lignes d'origine + motif
     onglets_ocean: dict[str, str] = field(default_factory=dict)    # {« planteurs »|« plantations »: titre exact}
 
 
@@ -105,7 +108,7 @@ def _lecteur(sources: dict[str, bytes | Path], noms: dict[str, str]):
         if cle not in cache:
             cache[cle] = lire_onglets(sources[c.source], {c.onglet: c.ligne_entete})[c.onglet]
         f = cache[cle]
-        nom = trouver_colonne(f.tableau.columns, c.colonne)
+        nom = trouver_colonne(f.tableau.columns, *synonymes(c.colonne))
         info = {"Source": c.source, "Fichier": noms[c.source], "Onglet": f.titre,
                 "Ligne d'en-tête": f.ligne_entete, "Colonne": nom.replace("\n", " "),
                 "Lignes lues": len(f.tableau)}
@@ -116,7 +119,7 @@ def _lecteur(sources: dict[str, bytes | Path], noms: dict[str, str]):
     def feuille(c: Colonne) -> tuple[pd.DataFrame, str, str]:
         lire(c)
         f = cache[(c.source, c.onglet, c.ligne_entete)]
-        return f.tableau, trouver_colonne(f.tableau.columns, c.colonne), f.titre
+        return f.tableau, trouver_colonne(f.tableau.columns, *synonymes(c.colonne)), f.titre
 
     return lire, feuille, lus
 
@@ -148,25 +151,42 @@ def controler(sources: dict[str, bytes | Path] | None = None, noms: dict[str, st
     if res.ecarts_unites is not None and not res.synthese.empty:
         res.synthese["Planteurs avec écart du nb d'unités (RA)"] = [
             len(res.ecarts_unites) if n == "RA-Plantations" else None for n in res.synthese["Vérification"]]
+    # Fichier propre : on ne garde que ce qui est dans le référentiel (dans au moins un, s'il y en a deux).
+    # « Trouvé à un format près » compte comme trouvé : seuls les absents partent.
     planteurs = [v for v in choisies if v.ocean == OC_PLANTEURS and not v.nombres]
-    if planteurs:
+    plantations = [v for v in choisies if v.ocean == OC_PLANTATIONS and not v.nombres]
+    if planteurs or plantations:
         tableau, col, titre = feuille(OC_PLANTEURS)
         parents = lire(OC_PLANTATIONS_PARENT)
         absents = {v.referentiel: codes_absents(res.comparaisons[v.nom]) for v in planteurs}
-        res.absents = planteurs_absents(tableau, col, absents, parents)
+        absentes = {v.referentiel: codes_absents(res.comparaisons[v.nom]) for v in plantations}
+        tab_pf, col_pf, titre_pf = feuille(OC_PLANTATIONS)
+        communes = set.intersection(*absentes.values()) if absentes else set()
+        lignes_absentes = {l for l, v in tab_pf[col_pf].items() if cle_exacte(v) in communes}
+        if planteurs:
+            res.absents = planteurs_absents(tableau, col, absents, parents)
         res.retraits, res.plantations_retirees = retraits_registre(
-            tableau, col, set.intersection(*absents.values()), "Absent du " + " et du ".join(absents), parents)
-        res.onglets_ocean = {"planteurs": titre, "plantations": feuille(OC_PLANTATIONS_PARENT)[2]}
+            tableau, col, set.intersection(*absents.values()) if absents else set(),
+            "Absent du " + " et du ".join(absents), parents, lignes_absentes)
+        motif_pl = "Plantation absente du " + " et du ".join(absentes)
+        detail = tab_pf.loc[res.plantations_retirees].copy()
+        detail.insert(0, "Motif du retrait", [motif_pl if l in lignes_absentes else "Son planteur est retiré"
+                                              for l in detail.index])
+        detail.index.name = "Ligne OCEAN"
+        res.plantations_detail = detail.reset_index()
+        res.onglets_ocean = {"planteurs": titre, "plantations": titre_pf}
     res.sources = pd.DataFrame(lus)
     return res
 
 
 def nouveau_registre(res: Resultat, ocean: bytes | Path) -> bytes:
-    """Copie du registre OCEAN sans les planteurs de res.retraits (absents des référentiels, puis planteurs
-    restés sans plantation) ni leurs plantations. Seuls les onglets planteurs / plantations touchés sont
-    réécrits ; le reste du classeur est recopié tel quel. Le fichier source n'est pas modifié."""
+    """Fichier propre : copie du registre OCEAN sans ce qui est absent du référentiel — planteurs de res.retraits
+    (absents, ou restés sans plantation) et plantations de res.plantations_retirees (absentes, ou de planteurs
+    retirés). Seuls les onglets planteurs / plantations touchés sont réécrits ; le reste du classeur est recopié
+    tel quel. Le fichier source n'est pas modifié."""
     if res.retraits is None:
-        raise ValueError("Aucun contrôle des planteurs : choisissez au moins une vérification « planteurs ».")
+        raise ValueError("Aucun contrôle des planteurs ni des plantations : choisissez au moins une de ces "
+                         "vérifications.")
     data = ocean if isinstance(ocean, bytes) else Path(ocean).read_bytes()
     return supprimer_lignes(data, {res.onglets_ocean["planteurs"]: set(res.retraits["Ligne OCEAN"]),
                                    res.onglets_ocean["plantations"]: set(res.plantations_retirees)})
@@ -198,6 +218,46 @@ def exporter_absents(res: Resultat, cible: str | Path | None = None) -> Path | b
                    f"{date.today():%d/%m/%Y}", resume),
         ("Planteurs absents", f"Planteurs absents à la fois du {refs}. Colonnes d'origine d'OCEAN « Per farmer » "
          "(Ligne OCEAN = ligne Excel), puis leur nombre de plantations dans « Per farm ».", a)])
+
+
+TYPES_ANOMALIES = [
+    (A_FORMAT, "À vérifier", "Codes OCEAN retrouvés seulement à un format près (tirets, espaces, zéros…) : comptés "
+               "comme trouvés et gardés dans le fichier propre, mais à vérifier."),
+    (A_ABSENT, "Absents", "Codes OCEAN absents du référentiel : retirés du fichier propre."),
+    (A_DOUBLON, "Doublons", "Codes écrits plusieurs fois (côté OCEAN ou référentiel)."),
+    (A_SUSPECT, "Vides ou suspects", "Codes vides ou mal écrits (espaces, minuscules, écriture inhabituelle)."),
+    (A_REF_SEUL, "Seulement référentiel", "Codes du référentiel absents d'OCEAN (pour information)."),
+]
+
+
+def anomalies(res: Resultat) -> pd.DataFrame:
+    """Toutes les anomalies des vérifications de présence, avec la vérification en première colonne."""
+    morceaux = [res.comparaisons[v.nom].anomalies.assign(**{"Vérification": v.libelle})
+                for v in res.verifications if not v.nombres]
+    if not morceaux:
+        return pd.DataFrame()
+    a = pd.concat(morceaux, ignore_index=True)
+    return a[["Vérification"] + [c for c in a.columns if c != "Vérification"]]
+
+
+def exporter_anomalies(res: Resultat, cible: str | Path | None = None) -> Path | bytes:
+    """Classeur des anomalies : Résumé (par vérification et par type), puis un onglet par type d'anomalie
+    (« À vérifier » d'abord), et les écarts du nombre d'unités s'ils ont été contrôlés."""
+    a = anomalies(res)
+    types = [t for t, _, _ in TYPES_ANOMALIES]
+    if a.empty:
+        resume = pd.DataFrame({"Vérification": [], **{t: [] for t in types}})
+    else:
+        resume = (a.groupby(["Vérification", "Type d'anomalie"], sort=False).size().unstack(fill_value=0)
+                  .reindex(columns=types, fill_value=0).reset_index())
+    onglets = [("Résumé", f"Anomalies du contrôle de conformité — {date.today():%d/%m/%Y} · nombre par vérification "
+                          "et par type ; « Lignes » = numéros de ligne Excel", resume)]
+    for t, nom, explication in TYPES_ANOMALIES:
+        onglets.append((nom, explication, a[a["Type d'anomalie"] == t] if not a.empty else pd.DataFrame()))
+    if res.ecarts_unites is not None:
+        onglets.append(("Écarts nb unités (RA)", "Planteurs dont le nombre de plantations OCEAN diffère du nombre "
+                                                 "d'unités du RA.", res.ecarts_unites))
+    return exporter_tableaux(cible, onglets)
 
 
 def refs_planteurs(res: Resultat) -> list[str]:

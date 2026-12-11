@@ -29,15 +29,20 @@ def trouver_onglet(noms: list[str], voulu: str) -> str:
     raise ValueError(f"Onglet « {voulu} » introuvable (onglets : {', '.join(noms)})")
 
 
-def trouver_colonne(colonnes, voulu: str) -> str:
-    """Nom exact de la colonne dont l'en-tête commence par `voulu` (espaces, accents, casse ignorés)."""
-    for c in colonnes:
-        if _norm(c) == _norm(voulu):
-            return c
-    for c in colonnes:
-        if _norm(c).startswith(_norm(voulu)):
-            return c
-    raise ValueError(f"Colonne « {voulu} » introuvable (colonnes : {', '.join(map(str, colonnes))})")
+def trouver_colonne(colonnes, voulu: str, *autres: str) -> str:
+    """Nom exact de la colonne dont l'en-tête commence par `voulu` ou par l'un des `autres` noms acceptés
+    (espaces, accents, casse ignorés). Les correspondances exactes passent avant les débuts de nom."""
+    noms = (voulu, *autres)
+    for v in noms:
+        for c in colonnes:
+            if _norm(c) == _norm(v):
+                return c
+    for v in noms:
+        for c in colonnes:
+            if _norm(c).startswith(_norm(v)):
+                return c
+    cherche = " ou ".join(f"« {v} »" for v in noms)
+    raise ValueError(f"Colonne {cherche} introuvable (colonnes : {', '.join(map(str, colonnes))})")
 
 
 def lire_onglets(source: bytes | str | Path, onglets: dict[str, int | None]) -> dict[str, FeuilleOrigine]:
@@ -52,7 +57,7 @@ def lire_onglets(source: bytes | str | Path, onglets: dict[str, int | None]) -> 
 # --- Export ---------------------------------------------------------------------------------------
 
 _ENTETE = PatternFill("solid", fgColor="1F4E78")
-_TYPES = {"Absent du référentiel": "F8CBAD", "Trouvé à un format près": "FFE699",
+_TYPES = {"Absent du référentiel": "F8CBAD", "Trouvé à un format près (à vérifier)": "FFE699",
           "Doublon": "F4B084", "Champ vide ou suspect": "D9D2E9",
           "Présent seulement dans le référentiel": "DDEBF7"}
 
@@ -120,5 +125,13 @@ def exporter_tableaux(cible: str | Path | None, onglets: list[tuple[str, str, pd
     for nom, explication, df in onglets:
         w = wb.create_sheet(nom[:31])
         w.cell(1, 1, explication).font = Font(italic=True)
+        if df.empty and len(df.columns) == 0:
+            w.cell(3, 1, "Aucune ligne.").font = Font(bold=True, color="375623")
+            continue
         _tableau(w, df, ligne=3)
+        if "Type d'anomalie" in df.columns:  # même couleur par type que dans le rapport de conformité
+            col = list(df.columns).index("Type d'anomalie") + 1
+            for i, t in enumerate(df["Type d'anomalie"], 4):
+                if t in _TYPES:
+                    w.cell(i, col).fill = PatternFill("solid", fgColor=_TYPES[t])
     return _enregistrer(wb, cible)

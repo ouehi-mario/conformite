@@ -17,7 +17,7 @@ from openpyxl.styles import Font, PatternFill
 from traca.domaine.gmr import COLS_EXPLOITATION, COLS_PRODUIT, COLS_UNITE
 from traca.infrastructure.excel.feuilles import FeuilleOrigine, extraire_onglets, lire_feuille
 
-_NUM = re.compile(r"^\s*(\d+)\s*\.")
+_NUM = re.compile(r"^\s*(\d+)\s*[.,]")  # « 4. Superficie » ou « 4, Superficie » selon les registres
 ONGLETS = {1: COLS_EXPLOITATION, 2: COLS_PRODUIT, 3: COLS_UNITE}
 
 

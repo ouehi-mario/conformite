@@ -20,6 +20,14 @@ class TestNormalisation(unittest.TestCase):
         self.assertEqual(cle_exacte(None), "")
 
 
+class TestAccents(unittest.TestCase):
+    def test_accent_a_un_format_pres(self):
+        self.assertEqual(cle_format("SOL-TAÏ-0002 P1"), cle_format("SOL-TAI-0002-P1"))
+        c = comparer(_s(["SOL-TAI-0002-P1"]), _s(["SOL-TAÏ-0002 P1"]))
+        self.assertEqual(c.statuts["Statut"].tolist(), [FORMAT_DIFFERENT])   # trouvé, à vérifier
+        self.assertAlmostEqual(c.synthese["Taux de conformité"], 1.0)
+
+
 class TestComparer(unittest.TestCase):
     def test_statuts_et_anomalies(self):
         ocean = _s(["ECA0001", "eca0002 ", "ECA 0003", "ECA0009", "ECA0001"])
@@ -37,7 +45,10 @@ class TestComparer(unittest.TestCase):
         sus = c.anomalies[c.anomalies["Type d'anomalie"] == A_SUSPECT]
         self.assertEqual(sorted(sus["Code"]), ["ECA 0003", "eca0002 "])
         self.assertEqual(c.synthese["Codes OCEAN distincts"], 4)
-        self.assertAlmostEqual(c.synthese["Taux de conformité"], 0.5)
+        # « Trouvé à un format près » compte comme trouvé (à vérifier) : 3 trouvés sur 4
+        self.assertEqual((c.synthese["Trouvés"], c.synthese["Trouvés exactement"],
+                          c.synthese["Trouvés à un format près"]), (3, 2, 1))
+        self.assertAlmostEqual(c.synthese["Taux de conformité"], 0.75)
 
     def test_non_disponible_suspect(self):
         c = comparer(_s(["ECA0001"]), _s(["Non disponible", "Non disponible"]))

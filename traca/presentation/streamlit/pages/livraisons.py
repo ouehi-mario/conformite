@@ -1,10 +1,11 @@
-"""Page : livraisons (feuille « Livraison », tableau OCEAN)."""
+"""Page : lignes de livraison (feuille « Livraison », tableau OCEAN), filtres et synthèses.
+Le contrôle des livreurs par rapport au registre est sur la page « Contrôle registre »."""
 
 import pandas as pd
 import streamlit as st
 
 from traca.application import suivi as cas
-from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
+from traca.domaine.controle_registre import HORS_REGISTRE
 from traca.presentation.streamlit.format import fmt
 from traca.presentation.streamlit.source import choisir_source
 
@@ -15,14 +16,8 @@ def preparer(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     return cas.livraisons_controlees(reg, liv)
 
 
-@st.cache_data(show_spinner=False, max_entries=10)
-def verifier(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
-    return cas.controler_livreurs(reg, liv)
-
-
 src = choisir_source(registre_requis=False)
 df = preparer(src.reg, src.liv)
-controle_reg = verifier(src.reg, src.liv)
 registre_charge = len(src.reg) > 0
 
 # ------------------------------------------------------------------ indicateurs
@@ -36,17 +31,15 @@ with st.container(horizontal=True):
     st.metric("Lignes à contrôler", fmt((df["Contrôle"] != "").sum()), border=True)
 
 if registre_charge:
-    hors = controle_reg[controle_reg["Au registre"] == HORS_REGISTRE]
-    with st.container(horizontal=True):
-        st.metric("Livreurs au registre", fmt((controle_reg["Au registre"] == AU_REGISTRE).sum()), border=True)
-        st.metric("Livreurs HORS registre", fmt(len(hors)), border=True)
-        st.metric("Poids livré hors registre (kg)", fmt(hors["Poids livré (kg)"].sum()), border=True)
+    hors = df[df["Au registre"] == HORS_REGISTRE]
     if len(hors):
-        st.warning(f"{len(hors)} producteur(s) ont livré sans être dans le registre "
-                   f"({fmt(hors['Poids livré (kg)'].sum())} kg). Détail : synthèse « Contrôle registre » "
-                   "ci-dessous, ou filtre « Registre » = « Hors registre ».", icon=":material/person_off:")
+        st.warning(f"{fmt(hors['Farmer_ID'].nunique())} producteur(s) ont livré sans être dans le registre "
+                   f"({fmt(hors['Net Weight (KG)'].sum())} kg). Contrôle « Hors registre » ci-dessous, détail et "
+                   "export sur la page « Contrôle registre ».", icon=":material/person_off:")
     else:
         st.success("Tous les producteurs qui ont livré sont dans le registre.", icon=":material/how_to_reg:")
+    st.page_link("traca/presentation/streamlit/pages/controle_registre.py", label="Ouvrir le contrôle registre",
+                 icon=":material/person_search:")
 else:
     st.info("Chargez un registre (Source des données) pour savoir si chaque producteur livreur y figure.",
             icon=":material/person_search:")
@@ -63,10 +56,8 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
     else:
         periode = ()
     recherche = st.text_input("Planteur (Farmer_ID ou Farm_ID)", key="liv_q", placeholder="ex. SOCA-0929")
-    filtre_reg = st.segmented_control("Registre", ["Tous", "Au registre", "Hors registre"], default="Tous",
-                                      required=True, key="liv_reg", disabled=not registre_charge)
-types_ctrl = ["Hors registre", "Farm_ID ≠ planteur", "Code corrigé", "Farmer_ID vide", "Doublon exact",
-              "Poids nul"]
+types_ctrl = (["Hors registre"] if registre_charge else []) + [
+    "Farm_ID ≠ planteur", "Code corrigé", "Farmer_ID vide", "Doublon exact", "Poids nul", "Poids illisible"]
 ctrl = st.pills("Contrôles", types_ctrl, selection_mode="multi", key="liv_ctrl")
 
 vue = df
@@ -80,12 +71,9 @@ if isinstance(periode, (tuple, list)) and len(periode) == 2:
 if recherche:
     vue = vue[vue["Farmer_ID"].str.contains(recherche, case=False, regex=False)
               | vue["Farm_ID"].str.contains(recherche, case=False, regex=False)]
+ctrl = [t for t in ctrl if t in types_ctrl]  # « Hors registre » choisi puis registre retiré : ignoré
 if ctrl:
     vue = vue[vue["Contrôle"].apply(lambda c: any(t in c for t in ctrl))]
-if filtre_reg == "Au registre":
-    vue = vue[vue["Au registre"] == AU_REGISTRE]
-elif filtre_reg == "Hors registre":
-    vue = vue[vue["Au registre"] == HORS_REGISTRE]
 
 st.dataframe(vue.drop(columns=["Lot"]), hide_index=True, height=520, alt="Lignes de livraison", column_config={
     "Export lot N°/Connaissement": st.column_config.TextColumn(),
@@ -102,34 +90,9 @@ with st.container(horizontal=True, vertical_alignment="center"):
                        icon=":material/download:", on_click="ignore")
 
 # ------------------------------------------------------------------ synthèses
-graph = st.segmented_control("Synthèse", ["Contrôle registre", "Par lot", "Par jour", "Par fichier"],
-                             default="Contrôle registre", required=True, key="liv_graph")
-if graph == "Contrôle registre":
-    st.caption("Une ligne par producteur ayant livré : présent ou non dans le registre chargé. "
-               "Les producteurs hors registre sont en tête. Une suggestion est proposée quand la "
-               "plantation livrée appartient à un planteur du registre.")
-    cr = controle_reg
-    if filtre_reg == "Au registre":
-        cr = cr[cr["Au registre"] == AU_REGISTRE]
-    elif filtre_reg == "Hors registre":
-        cr = cr[cr["Au registre"] == HORS_REGISTRE]
-    if recherche:
-        cr = cr[cr["Farmer_ID"].str.contains(recherche, case=False, regex=False)
-                | cr["Plantations livrées"].str.contains(recherche, case=False, regex=False)]
-    cols_vides = [c for c in ("Code registre suggéré", "Raison de la suggestion") if not cr[c].ne("").any()]
-    st.dataframe(cr.drop(columns=cols_vides), hide_index=True, alt="Contrôle des livreurs par rapport au registre",
-                 column_config={
-                     "Farmer_ID": st.column_config.TextColumn(pinned=True),
-                     "Au registre": st.column_config.TextColumn(pinned=True, width="small"),
-                     "Poids livré (kg)": st.column_config.NumberColumn(format="%.0f"),
-                     "Première livraison": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                     "Dernière livraison": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                 })
-    st.download_button("Télécharger le contrôle registre (Excel)", lambda: cas.exporter_controle_registre(cr),
-                       "Controle_registre_livreurs.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                       icon=":material/download:", on_click="ignore")
-elif graph == "Par lot":
+graph = st.segmented_control("Synthèse", ["Par lot", "Par jour", "Par fichier"], default="Par lot",
+                             required=True, key="liv_graph")
+if graph == "Par lot":
     s = (vue.groupby("Lot")
          .agg(Début=("Date of purchase from cooperative", "min"), Fin=("Date of purchase from cooperative", "max"),
               Exportateur=("Exporter", lambda x: ", ".join(sorted(set(x.dropna().astype(str))))),

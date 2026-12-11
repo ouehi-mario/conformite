@@ -58,6 +58,43 @@ def rapprocher(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     return sources.rapprocher(reg, liv)
 
 
+def _cle_up(nom: str) -> str:
+    """Clé d'un import de fichier. Elle change à chaque « Oublier / Retirer » : l'import repart vide,
+    sinon il garderait le fichier et le remettrait au rerun suivant."""
+    return f"{nom}_{st.session_state.get(f'_{nom}_n', 0)}"
+
+
+def _vider_up(nom: str) -> None:
+    st.session_state[f"_{nom}_n"] = st.session_state.get(f"_{nom}_n", 0) + 1
+
+
+# Registres OCEAN déjà chargés sur les pages « Conformité » et « Compléter le registre »
+REGISTRES_PARTAGES = {"conf_ocean_source": "Registre OCEAN (page Conformité)",
+                      "compl_registre_source": "Registre à compléter / fichier propre (page Compléter)"}
+IMPORTE = "Fichier importé ci-dessus"
+AUCUN_REG = "— Aucun registre —"
+
+
+def _registre_choisi(registre_requis: bool) -> tuple[str, bytes] | None:
+    """Registre : fichier importé, ou registre OCEAN déjà chargé sur une autre page."""
+    ss = st.session_state
+    partages = {f"{lib} : {ss[k][0]}": ss[k] for k, lib in REGISTRES_PARTAGES.items() if ss.get(k)}
+    options = ([IMPORTE] if ss.get("src_reg_import") else []) + list(partages)
+    if not options:
+        return None
+    if not registre_requis:
+        options.append(AUCUN_REG)
+    prec = ss.get("_src_reg_choix")
+    choix = st.selectbox("Registre utilisé", options, index=options.index(prec) if prec in options else 0,
+                         key="src_reg_choix",
+                         help="Le registre OCEAN chargé sur la page Conformité (ou son fichier propre) peut "
+                              "servir directement : onglet « Per farmer », en-têtes français ou anglais.")
+    ss["_src_reg_choix"] = choix
+    if choix == IMPORTE:
+        return ss["src_reg_import"]
+    return partages.get(choix)
+
+
 def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
     """Affiche le bloc « Source des données » et renvoie les données chargées (ou arrête la page).
 
@@ -65,129 +102,137 @@ def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
       registre_requis=False    -> la page fonctionne sans registre (contrôle « Hors registre » désactivé) ;
       livraisons_requises=False -> la page fonctionne sans fichier de livraison."""
     ss = st.session_state
-    if True:
-        mode = st.segmented_control("Type de source", ["Classeur OceanTrace", "Fichiers sources"],
-                                    default=ss.get("_src_mode", "Classeur OceanTrace"), required=True,
-                                    key="src_mode")
-        ss["_src_mode"] = mode
-        try:
-            if mode == "Classeur OceanTrace":
-                up = st.file_uploader("Classeur OceanTrace (.xlsm / .xlsx)", type=["xlsm", "xlsx"],
-                                      key="src_up_ot")
-                if up is not None:
-                    ss["src_ot_import"] = (up.name, up.getvalue())
-                importe = ss.get("src_ot_import")
-                if importe:
-                    nom, data = importe
-                    with st.container(horizontal=True, vertical_alignment="center"):
-                        st.caption(f"Classeur importé : **{nom}**")
-                        if st.button("Oublier ce fichier", icon=":material/close:", type="tertiary",
-                                     key="src_oublier"):
-                            ss.pop("src_ot_import", None)
-                            st.rerun()
-                else:
-                    locaux = sources.classeurs_du_poste()
-                    if not locaux:
-                        st.info("Importez le classeur OceanTrace (feuilles « Registre » et « Livraison »).")
-                        st.stop()
-                    options = [str(p) for p in locaux]
-                    prec = ss.get("_src_local")
-                    choix = st.selectbox("Ou choisir un classeur trouvé sur le poste", options,
-                                         index=options.index(prec) if prec in options else 0,
-                                         format_func=lambda p: f"{Path(p).name}  ({Path(p).parent})",
-                                         key="src_local")
-                    ss["_src_local"] = choix
-                    nom, data = Path(choix).name, sources.lire_fichier(choix)
-                reg, liv = charger_oceantrace(data)
-                return Source(reg, liv, nom, data, f"{nom} [Registre]", f"{nom} [Livraison]")
-
-            c1, c2 = st.columns(2)
-            reg_label = "Registre" + ("" if registre_requis else " (facultatif)")
-            reg_up = c1.file_uploader(reg_label, type=["xlsx", "xlsm"], key="src_up_reg")
-            liv_label = "Fichiers de livraison (un par lot)" + ("" if livraisons_requises else " (facultatif)")
-            liv_up = c2.file_uploader(liv_label, type=["xlsx", "xlsm"], accept_multiple_files=True,
-                                      key="src_up_liv")
-            if reg_up is not None:
-                ss["src_reg_import"] = (reg_up.name, reg_up.getvalue())
-            if liv_up:  # les fichiers importés restent en mémoire quand on change de page
-                ss["src_liv_import"] = tuple((f.name, f.getvalue()) for f in liv_up)
-            if ss.get("src_liv_import"):
+    mode = st.segmented_control("Type de source", ["Fichiers sources", "Classeur OceanTrace"],
+                                default=ss.get("_src_mode", "Fichiers sources"), required=True,
+                                key="src_mode")
+    ss["_src_mode"] = mode
+    try:
+        if mode == "Classeur OceanTrace":
+            up = st.file_uploader("Classeur OceanTrace (.xlsm / .xlsx)", type=["xlsm", "xlsx"],
+                                  key=_cle_up("src_up_ot"))
+            if up is not None:
+                ss["src_ot_import"] = (up.name, up.getvalue())
+            importe = ss.get("src_ot_import")
+            if importe:
+                nom, data = importe
                 with st.container(horizontal=True, vertical_alignment="center"):
-                    st.caption(f"{len(ss['src_liv_import'])} fichier(s) de livraison importé(s)")
-                    if st.button("Retirer les fichiers importés", icon=":material/close:", type="tertiary",
-                                 key="src_liv_retirer"):
-                        ss.pop("src_liv_import", None)
+                    st.caption(f"Classeur importé : **{nom}**")
+                    if st.button("Oublier ce fichier", icon=":material/close:", type="tertiary",
+                                 key="src_oublier"):
+                        ss.pop("src_ot_import", None)
+                        _vider_up("src_up_ot")
                         st.rerun()
-            dossier = st.text_input("…ou dossier des fichiers de livraison sur le poste (valider avec Entrée)",
-                                    value=ss.get("_src_dossier", ""),
-                                    placeholder=r"C:\...\SOCAMEA FICHE EXPORT\OCEAN", key="src_dossier")
-            ss["_src_dossier"] = dossier
-            liv_files = list(ss.get("src_liv_import", ()))
-            dossier = dossier.strip().strip('"')
-            trouves = sources.livraisons_du_dossier(dossier) if dossier else None
-            if trouves is not None:
-                liv_files += trouves
-                st.caption(f"{len(trouves)} fichier(s) Excel trouvé(s) dans le dossier.")
-            elif dossier:
-                st.warning("Ce dossier est introuvable.")
+            else:
+                locaux = sources.classeurs_du_poste()
+                if not locaux:
+                    st.info("Importez le classeur OceanTrace (feuilles « Registre » et « Livraison »).")
+                    st.stop()
+                options = [str(p) for p in locaux]
+                prec = ss.get("_src_local")
+                choix = st.selectbox("Ou choisir un classeur trouvé sur le poste", options,
+                                     index=options.index(prec) if prec in options else 0,
+                                     format_func=lambda p: f"{Path(p).name}  ({Path(p).parent})",
+                                     key="src_local")
+                ss["_src_local"] = choix
+                nom, data = Path(choix).name, sources.lire_fichier(choix)
+            reg, liv = charger_oceantrace(data)
+            return Source(reg, liv, nom, data, f"{nom} [Registre]", f"{nom} [Livraison]")
 
-            # Un registre déposé dans la case des livraisons ? On le reconnaît et on le déplace.
-            mal_places = [(n, d) for n, d in liv_files if est_un_registre(d)]
-            if mal_places:
-                liv_files = [(n, d) for n, d in liv_files if (n, d) not in mal_places]
-                if ss.get("src_reg_import") is None:
-                    ss["src_reg_import"] = mal_places[0]
-                actuel = ss["src_reg_import"][0]
-                if actuel in [n for n, _ in mal_places]:
-                    st.info(f"« {actuel} » est un registre, pas un fichier de livraison : "
-                            "il est utilisé comme registre.", icon=":material/swap_horiz:")
-                autres = [n for n, _ in mal_places if n != actuel]
+        c1, c2 = st.columns(2)
+        reg_label = "Registre OCEAN" + ("" if registre_requis else " (facultatif)")
+        reg_up = c1.file_uploader(reg_label, type=["xlsx", "xlsm"], key=_cle_up("src_up_reg"),
+                                  help="Registre OCEAN (onglet « Per farmer », ou son fichier propre), ou "
+                                       "registre « par planteur ».")
+        liv_label = "Fichiers de livraison (un par lot, ou fichier compilé)" + (
+            "" if livraisons_requises else " (facultatif)")
+        liv_up = c2.file_uploader(liv_label, type=["xlsx", "xlsm"], accept_multiple_files=True,
+                                  key=_cle_up("src_up_liv"))
+        if reg_up is not None:
+            ss["src_reg_import"] = (reg_up.name, reg_up.getvalue())
+            ss["_src_reg_choix"] = IMPORTE
+        if liv_up:  # les fichiers importés restent en mémoire quand on change de page
+            importes = tuple((f.name, f.getvalue()) for f in liv_up)
+            # Un registre déposé dans la case des livraisons : il devient le registre (s'il n'y en a pas)
+            registres = [(n, d) for n, d in importes if est_un_registre(d)]
+            if registres and ss.get("src_reg_import") is None:
+                ss["src_reg_import"] = registres[0]
+                ss["_src_reg_choix"] = IMPORTE
+                st.toast(f"« {registres[0][0]} » est un registre, pas un fichier de livraison : il est utilisé "
+                         "comme registre.", icon=":material/swap_horiz:")
+            if registres:
+                autres = [n for n, _ in registres if n != ss["src_reg_import"][0]]
                 if autres:
-                    st.warning("Ignoré(s) car ce sont des registres et non des livraisons : "
-                               + ", ".join(autres))
+                    st.warning("Ignoré(s) car ce sont des registres et non des livraisons : " + ", ".join(autres))
+            nouveaux = [f for f in importes if f not in registres]
+            gardes = [f for f in ss.get("src_liv_import", ()) if f[0] not in {n for n, _ in nouveaux}]
+            ss["src_liv_import"] = tuple(gardes + nouveaux)  # ajoutés aux fichiers déjà importés
+            _vider_up("src_up_liv")  # fichiers gardés en session : l'import repart vide
+            st.rerun()
+        if ss.get("src_liv_import"):
+            with st.container(horizontal=True, vertical_alignment="center"):
+                st.caption(f"{len(ss['src_liv_import'])} fichier(s) de livraison importé(s) : "
+                           + ", ".join(n for n, _ in ss["src_liv_import"]))
+                if st.button("Retirer les fichiers importés", icon=":material/close:", type="tertiary",
+                             key="src_liv_retirer"):
+                    ss.pop("src_liv_import", None)
+                    st.rerun()
+        dossier = st.text_input("…ou dossier des fichiers de livraison sur le poste (valider avec Entrée)",
+                                value=ss.get("_src_dossier", ""),
+                                placeholder=r"C:\...\SOCAMEA FICHE EXPORT\OCEAN", key="src_dossier")
+        ss["_src_dossier"] = dossier
+        liv_files = list(ss.get("src_liv_import", ()))
+        dossier = dossier.strip().strip('"')
+        trouves = sources.livraisons_du_dossier(dossier) if dossier else None
+        if trouves is not None:
+            trouves = [(n, d) for n, d in trouves if not est_un_registre(d)]
+            liv_files += trouves
+            st.caption(f"{len(trouves)} fichier(s) Excel (hors registres) trouvé(s) dans le dossier.")
+        elif dossier:
+            st.warning("Ce dossier est introuvable.")
 
-            reg_imp = ss.get("src_reg_import")
-            feuille = None
-            if reg_imp is not None:
-                noms = feuilles(reg_imp[1])
-                prec = ss.get("_src_reg_sheet", {}).get(reg_imp[0])
-                defaut = prec if prec in noms else sources.feuille_registre_par_defaut(noms)
-                with st.container(horizontal=True, vertical_alignment="bottom"):
-                    feuille = st.selectbox(f"Feuille du registre dans « {reg_imp[0]} »", noms,
-                                           index=noms.index(defaut), key="src_reg_sheet")
-                ss.setdefault("_src_reg_sheet", {})[reg_imp[0]] = feuille
-                with st.container(horizontal=True, vertical_alignment="bottom"):
-                    if st.button("Retirer le registre", icon=":material/close:", type="tertiary",
+        reg_imp = _registre_choisi(registre_requis)
+        feuille = None
+        if reg_imp is not None:
+            noms = feuilles(reg_imp[1])
+            prec = ss.get("_src_reg_sheet", {}).get(reg_imp[0])
+            defaut = prec if prec in noms else sources.feuille_registre_par_defaut(noms)
+            with st.container(horizontal=True, vertical_alignment="bottom"):
+                feuille = st.selectbox(f"Feuille du registre dans « {reg_imp[0]} »", noms,
+                                       index=noms.index(defaut), key="src_reg_sheet")
+                if ss.get("src_reg_import") and ss.get("_src_reg_choix") == IMPORTE:
+                    if st.button("Retirer le registre importé", icon=":material/close:", type="tertiary",
                                  key="src_reg_retirer"):
                         ss.pop("src_reg_import", None)
+                        _vider_up("src_up_reg")
                         st.rerun()
+            ss.setdefault("_src_reg_sheet", {})[reg_imp[0]] = feuille
 
-            manque = []
-            if reg_imp is None and registre_requis:
-                manque.append("le registre")
-            if not liv_files and livraisons_requises:
-                manque.append("au moins un fichier de livraison (import ou dossier)")
-            if manque:
-                st.info("Ajoutez " + " et ".join(manque) + ".")
-                st.stop()
+        manque = []
+        if reg_imp is None and registre_requis:
+            manque.append("le registre OCEAN")
+        if not liv_files and livraisons_requises:
+            manque.append("au moins un fichier de livraison (import ou dossier)")
+        if manque:
+            st.info("Ajoutez " + " et ".join(manque) + ".")
+            st.stop()
 
-            if liv_files:
-                liv = charger_livraisons(tuple(liv_files))
-                if liv.attrs.get("ignores"):
-                    st.warning("Fichiers ignorés : " + ", ".join(liv.attrs["ignores"]))
-            else:
-                liv = sources.livraisons_vides()
-                st.caption("Sans fichier de livraison : les colonnes de livraison restent à 0.")
-            if reg_imp is None:
-                st.caption("Sans registre : le contrôle « Hors registre » est désactivé.")
-                return Source(sources.registre_vide(), liv, f"{len(liv_files)} fichier(s) de livraison", None,
-                              "", f"{len(liv_files)} fichier(s)")
-            reg = charger_registre(reg_imp[1], feuille)
-            nom = f"{reg_imp[0]} [{feuille}]" + (f" + {len(liv_files)} fichier(s) de livraison" if liv_files else "")
-            return Source(reg, liv, nom, None, f"{reg_imp[0]} [{feuille}]",
-                          f"{len(liv_files)} fichier(s)" if liv_files else "")
-        except Exception as exc:  # noqa: BLE001
-            raise LectureImpossible(str(exc)) from exc
+        if liv_files:
+            liv = charger_livraisons(tuple(liv_files))
+            if liv.attrs.get("ignores"):
+                st.warning("Fichiers ignorés : " + " ; ".join(liv.attrs["ignores"]))
+        else:
+            liv = sources.livraisons_vides()
+            st.caption("Sans fichier de livraison : les colonnes de livraison restent à 0.")
+        if reg_imp is None:
+            st.caption("Sans registre : le contrôle « Hors registre » est désactivé.")
+            return Source(sources.registre_vide(), liv, f"{len(liv_files)} fichier(s) de livraison", None,
+                          "", f"{len(liv_files)} fichier(s)")
+        reg = charger_registre(reg_imp[1], feuille)
+        nom = f"{reg_imp[0]} [{feuille}]" + (f" + {len(liv_files)} fichier(s) de livraison" if liv_files else "")
+        return Source(reg, liv, nom, None, f"{reg_imp[0]} [{feuille}]",
+                      f"{len(liv_files)} fichier(s)" if liv_files else "")
+    except Exception as exc:  # noqa: BLE001 - st.stop / st.rerun ne sont pas des Exception : ils passent
+        raise LectureImpossible(str(exc)) from exc
 
 
 def _fmt(n, dec=0) -> str:
@@ -232,14 +277,14 @@ def choisir_source(registre_requis: bool = True, livraisons_requises: bool = Tru
     """Bloc « Source des données » commun à toutes les pages + résumé des données utilisées.
 
     Les fichiers chargés sur une page (registre, feuille choisie, livraisons) sont gardés en session :
-    toutes les pages (Suivi, SUIVI TRACA, Registre, Livraisons) utilisent les mêmes données."""
+    toutes les pages (Livraisons, Contrôle registre, SUIVI TRACA, Registre) utilisent les mêmes données."""
     ss = st.session_state
     deja = ss.get("src_resume")
     incomplet = False
-    if ss.get("_src_mode", "Classeur OceanTrace") == "Fichiers sources":
+    if ss.get("_src_mode", "Fichiers sources") == "Fichiers sources":
         a_livraisons = bool(ss.get("src_liv_import")) or bool(str(ss.get("_src_dossier") or "").strip())
-        incomplet = ((registre_requis and not ss.get("src_reg_import"))
-                     or (livraisons_requises and not a_livraisons))
+        a_registre = bool(ss.get("src_reg_import")) or any(ss.get(k) for k in REGISTRES_PARTAGES)
+        incomplet = ((registre_requis and not a_registre) or (livraisons_requises and not a_livraisons))
     titre = "Source des données" + (f" · {deja}" if deja and not incomplet else "")
     try:
         with st.expander(titre, expanded=(not deja) or incomplet, icon=":material/folder_open:"):

@@ -15,7 +15,7 @@ from traca.domaine.livraisons import prepare_livraison, rapprocher_codes
 from traca.domaine.registre import prepare_registre
 from traca.domaine.regroupement import (RULE_ALL, RULE_DOMINANT, RULE_RA, controler_planteurs, pick,
                                         regrouper_plantations)
-from traca.domaine.suivi import STATUT_AUCUNE, STATUT_HORS, compute
+from traca.domaine import suivi_traca as stt
 
 
 def registre(*lignes):
@@ -41,8 +41,11 @@ class Codes(unittest.TestCase):
 
     def test_cle_code_ignore_espace_tiret_zero(self):
         cles = {cle_code(c) for c in ("YEYAFT 0451", "yeyaft-451", "YEYAFT451", "YEYAFT00451")}
-        self.assertEqual(cles, {"YEYAFT451"})
+        self.assertEqual(cles, {"YEYAFT|451"})
         self.assertNotEqual(cle_code("YEYAFT451"), cle_code("YEYAFT4510"))
+        # un code plantation saisi comme code planteur n'est pas rapproché d'un autre planteur
+        self.assertNotEqual(cle_code("ECA0008-1"), cle_code("ECA0081"))
+        self.assertNotEqual(cle_code("SOCA-10-1"), cle_code("SOCA-101"))
 
     def test_code_planteur_de_plantation(self):
         self.assertEqual(_code_planteur_de_plantation("SOCA-0928-P1"), "SOCA-0928")
@@ -50,6 +53,13 @@ class Codes(unittest.TestCase):
         self.assertEqual(_code_planteur_de_plantation("ECA0008-1"), "ECA0008")
         self.assertEqual(_code_planteur_de_plantation("SOCA-0928"), "SOCA-0928")  # suffixe à 4 chiffres
         self.assertEqual(_code_planteur_de_plantation(""), "")
+        self.assertEqual(_code_planteur_de_plantation("YEYAFT 0451-P1"), "YEYAFT 0451")  # espace gardé
+        self.assertEqual(_code_planteur_de_plantation("ECAP12"), "ECAP12")
+
+    def test_codes_numeriques(self):
+        self.assertEqual(clean_code(123.0), "123")  # entier lu comme réel (colonne avec des vides)
+        self.assertEqual(normalize_label(float("nan")), "")
+        self.assertEqual(normalize_label(1.0), "1")
 
     def test_normalize_label(self):
         self.assertEqual(normalize_label("Walou1"), "WALOU 1")
@@ -138,15 +148,33 @@ class ControleRegistre(unittest.TestCase):
         self.assertTrue(planteurs_sans_livraison(registre(), liv).empty)
 
 
-class Suivi(unittest.TestCase):
-    def test_statuts(self):
-        reg = registre(("A1", "KONE", 1.0, 500), ("A2", "TRAORE", 1.0, 500))
-        liv = rapprocher_codes(reg, livraisons(("A1", "A1-P1", 100), ("B9", "", 50)))
-        res = compute(reg, liv)
-        statuts = res["planteurs"].set_index("Code planteur")["Statut"]
-        self.assertEqual(statuts["A2"], STATUT_AUCUNE)
-        self.assertEqual(statuts["B9"], STATUT_HORS)
-        self.assertIn(STATUT_HORS, set(res["anomalies"]["Type"]))
+class SuiviTraca(unittest.TestCase):
+    def _obs(self, reg, liv):
+        t = stt.build(reg, liv)["table"]
+        return dict(zip(t["_cle"], t["OBSERVATION"]))
+
+    def test_observations(self):
+        reg = registre(("A1", "KONE", 1.0, 500), ("A2", "TRAORE", 1.0, 500), ("A3", "KOFFI", 1.0, 1000),
+                       ("A4", "YAO", None, None), ("A5", "BAMBA", 1.0, 1000))
+        liv = rapprocher_codes(reg, livraisons(("A1", "A1-P1", 100), ("B9", "", 50), ("A3", "", 700),
+                                               ("A4", "A4-P1", 900), ("A5", "A9-P1", 10)))
+        obs = self._obs(reg, liv)
+        self.assertEqual(obs["A1"], "")                   # 100 / 500 = 20 %
+        self.assertEqual(obs["A2"], stt.OBS_AUCUNE)
+        self.assertEqual(obs["A3"], stt.OBS_DEP)          # 700 / 1000 = 70 % : seuil atteint ; Farm_ID vide : cohérent
+        self.assertEqual(obs["A4"], stt.OBS_SANS_EST)
+        self.assertEqual(obs["A5"], stt.OBS_INCOH)
+        self.assertNotIn("B9", obs)                       # hors registre : seulement si « ajouter »
+
+    def test_estimation_du_registre(self):
+        # Estimation (Kg) du registre utilisée même sans rendement moyen
+        t = stt.build(registre(("A1", "KONE", 2.0, 1000)), livraisons(("A1", "A1-P1", 900)))["table"]
+        self.assertEqual(t.loc[0, "Estimation (Kg)"], 1000)
+        self.assertAlmostEqual(t.loc[0, "% LIV"], 0.9)
+
+    def test_sans_livraison(self):
+        t = stt.build(registre(("A1", "KONE", 1.0, 500)), livraisons())["table"]
+        self.assertEqual(t["OBSERVATION"].tolist(), [stt.OBS_AUCUNE])
 
 
 class Regroupement(unittest.TestCase):

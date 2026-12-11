@@ -19,7 +19,7 @@ Les fichiers sources ne sont jamais modifiés : chaque traitement produit une co
 | **Compléter le registre** | Ajoute au registre les colonnes de `REFERENCE_REGISTRE_OCEAN.xlsx` qui lui manquent, et les remplit. Une option remplace Aire, Rendement et Estimation de « Per farm » par les valeurs FT, sinon RA. Exporte le registre enrichi ou un nouveau registre au format de la référence. |
 | **Registre** | Consultation du registre, filtres et contrôles de saisie. |
 | **3. Livraisons** | |
-| **Livraisons** | Consultation des lignes de livraison, filtres et contrôles de saisie. |
+| **Livraisons** | Consultation des lignes de livraison, filtres, contrôles de saisie et synthèses (par lot, par jour, par fichier). |
 | **Contrôle registre** | Vérifie si les producteurs qui ont livré sont dans le registre. Liste les livreurs hors registre (avec le code suggéré), les planteurs du registre sans livraison et le bilan par lot. |
 | **SUIVI TRACA 25-26** | Reproduit la feuille de suivi : une ligne par planteur, un bloc par chargement. |
 
@@ -48,21 +48,31 @@ L'application cherche les fichiers dans le dossier du projet et dans le dossier 
 | Référentiel Fairtrade (`*Fairtrade*.xlsx`) | `Producteurs`, `Plantations` |
 | Référence du registre (`REFERENCE*REGISTRE*.xlsx`) | `Per farm`, `Per farmer` (en-têtes seulement) |
 
+Le registre OCEAN peut avoir ses en-têtes en français ou en anglais : « Code Plantation » ou « Farm Code », « Aire (Ha) » ou « Area (Ha) », « #plantations » ou « #farms », etc. Les équivalences sont dans `traca/domaine/entetes.py`. Dans le RA, « 4. Superficie… » peut aussi s'écrire « 4, Superficie… ».
+
 ## Règles principales
 
 **Conformité**
+- Le RA et le FT sont facultatifs : un seul suffit. Les vérifications d'un référentiel non chargé sont sautées, et on peut choisir « Ne pas utiliser » dans la liste des fichiers.
 - Avant comparaison, les codes sont nettoyés : espaces de début et de fin retirés, casse ignorée.
-- Un code retrouvé seulement à un format près (tirets, zéros de tête, espaces internes) est signalé comme anomalie.
-- Taux de conformité = codes trouvés exactement ÷ codes OCEAN distincts.
+- Un code retrouvé seulement à un format près (tirets, zéros de tête, espaces internes, accents : « SOL-TAÏ-0002 P1 » pour « SOL-TAI-0002-P1 ») **compte comme trouvé**, mais il est signalé « à vérifier ».
+- Taux de conformité = codes trouvés (exactement ou à un format près) ÷ codes OCEAN distincts.
+- Exports : rapport de conformité, anomalies (un onglet par type, « À vérifier » en premier), planteurs absents, fichier propre.
 
-**Nouveau registre**
-- On retire les planteurs absents à la fois du RA et du FT.
-- On retire ensuite les planteurs restés sans plantation : chaque planteur gardé a au moins une plantation.
+**Fichier propre** (registre OCEAN réduit à ce qui est dans le référentiel)
+- On retire les planteurs absents de tous les référentiels contrôlés (RA et FT, ou le seul chargé), avec leurs plantations.
+- On retire les plantations absentes de tous les référentiels contrôlés.
+- On retire enfin les planteurs restés sans plantation : chaque planteur gardé a au moins une plantation.
+- Les codes trouvés à un format près sont gardés. Formules, filtres, mises en forme conditionnelles et noms définis sont recalés comme lors d'une suppression de lignes dans Excel.
 
 **Complétion selon la référence**
-- Colonne présente dans le registre : elle est laissée telle quelle. Colonne absente : elle est ajoutée et remplie.
+- Colonne présente dans le registre, en français ou en anglais : elle est laissée telle quelle. Colonne absente : elle est ajoutée et remplie. Colonne présente mais entièrement vide : elle est remplie sur place.
+- Valeurs prises dans les référentiels (Aire, Rendement, Estimation de « Per farm ») : FT, sinon RA. Le RA ne donne la superficie et l'estimation que par planteur. Pour un planteur qui a plusieurs plantations, l'aire vient de l'unité agricole du RA (onglet 3), et l'estimation du planteur est répartie au prorata des superficies de ses unités.
+- Quand l'Aire de « Per farm » est remplacée, « Total area » de « Per farmer » est recalculée : somme des aires de ses plantations.
+- Un code écrit à un format près dans le référentiel (« SOL-DJI-0002 P1 » pour « SOL-DJI-0002-P1 ») est retrouvé, s'il est le seul dans ce cas.
 - Remplissage de « Per farmer » à partir de ses plantations dans « Per farm » :
-  - surface, estimation et rendement : sommes ;
+  - surface et estimation : sommes ;
+  - rendement (kg/ha) : somme des estimations ÷ somme des aires de ses plantations (moyenne pondérée par la surface) ;
   - nombre de plantations : comptage ;
   - genre, section, entrepôt, coopérative, pays, type : valeur dominante par surface.
 - Certification :
@@ -70,6 +80,14 @@ L'application cherche les fichiers dans le dossier du projet et dans le dossier 
   - sinon « FT/RA », « FT » ou « RA » selon sa présence dans les référentiels.
 
 Les règles détaillées sont décrites en tête des modules `traca/domaine/conformite.py` et `traca/domaine/completion.py`.
+
+### Livraisons
+
+- Sources : fichiers de livraison (un par lot, ou un fichier compilé ; toutes les feuilles dont l'en-tête, dans les 10 premières lignes, a un code planteur ou plantation, un poids, et un lot ou une date). Un fichier illisible, un registre ou un export de l'application est écarté et signalé, sans bloquer les autres.
+- Registre : registre OCEAN (onglet « Per farmer », en-têtes français ou anglais) ou son fichier propre. Le registre déjà chargé sur la page Conformité ou Compléter peut être repris directement. Si l'onglet par planteur n'a pas de surfaces, elles viennent de l'onglet par plantation.
+- Dates : date Excel, numéro de série Excel, texte jj/mm/aaaa ou aaaa-mm-jj. Poids : « 1 234,5 » accepté ; un poids illisible est signalé (« Poids illisible »).
+- Codes : un code numérique garde son écriture (123, pas 123.0). Farmer_ID vide : déduit du code plantation (« YEYAFT 0451-P1 » → YEYAFT 0451). Un code écrit autrement qu'au registre est rapproché à un format près (espaces, tirets, zéros de tête), bloc par bloc : « ECA0008-1 » n'est pas rapproché d'ECA0081.
+- SUIVI TRACA : estimation = « Estimation » du registre (sinon surface × rendement moyen) ; « Dépassement » à partir de 70 % livré ; « Livré sans estimation » si le planteur livre sans estimation ; un Farm_ID vide n'est pas « incohérent ».
 
 ## Architecture
 

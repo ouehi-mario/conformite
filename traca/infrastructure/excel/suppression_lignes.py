@@ -2,13 +2,17 @@
 réécrites (lignes retirées, lignes suivantes renumérotées) ; toutes les autres parties du fichier
 (autres onglets, styles, textes partagés, extensions…) sont recopiées octet pour octet.
 
-Dans une feuille modifiée :
-- les formules partagées sont écrites en entier dans chaque cellule, puis déplacées avec leur ligne
-  (une référence relative à la même ligne, comme TRIM(A2), suit sa ligne ; les références absolues
-  ne bougent pas) ;
+Dans une feuille modifiée, comme quand on supprime des lignes dans Excel :
+- les formules partagées sont écrites en entier dans chaque cellule ;
+- chaque référence d'une formule (relative ou absolue, de cette feuille ou d'une autre feuille dont on
+  retire aussi des lignes) est recalée sur la nouvelle position de sa ligne ; une plage est réduite des
+  lignes retirées ; une référence vers une ligne retirée devient #REF! ;
 - dimension, filtre automatique, cellules fusionnées, liens, validations et mises en forme
-  conditionnelles (plages et formules) sont recalés ;
-- la chaîne de calcul (calcChain) est retirée : Excel la reconstruit à l'ouverture."""
+  conditionnelles (plages et formules) sont recalés ; une validation qui ne porte plus sur aucune
+  ligne est retirée ;
+- les noms définis du classeur (zone du filtre, zone d'impression…) sont recalés ;
+- la chaîne de calcul (calcChain) est retirée : Excel la reconstruit à l'ouverture.
+Un onglet qui contient un tableau Excel (Insertion > Tableau) est refusé : sa plage ne serait pas recalée."""
 
 from __future__ import annotations
 
@@ -21,7 +25,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from xml.sax.saxutils import escape
 
+from openpyxl.formula.tokenizer import Token, Tokenizer
 from openpyxl.formula.translate import Translator
+from openpyxl.utils import column_index_from_string, get_column_letter
 
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
@@ -62,29 +68,86 @@ class _Renumerotation:
         n = self.ligne(int(m.group(4)))
         return None if n is None else f"{m.group(1)}{m.group(2)}{m.group(3)}{n}"
 
+    def ancienne(self, nouvelle: int) -> int:
+        """Ligne d'origine de la ligne gardée qui porte maintenant le numéro `nouvelle`."""
+        r = nouvelle
+        while self.ligne(r) != nouvelle:
+            r += 1
+        return r
+
     def sqref(self, sqref: str) -> str | None:
         morceaux = [p for p in (self.plage(r) for r in sqref.split()) if p]
         return " ".join(morceaux) or None
 
 
 def _deplacer(formule: str, origine: str, cible: str) -> str:
-    """Formule (sans « = ») écrite pour la cellule `origine`, déplacée en `cible`."""
+    """Formule (sans « = ») écrite pour la cellule `origine`, recopiée en `cible` (comme un copier-coller :
+    sert à écrire une formule partagée dans chacune de ses cellules)."""
     if origine == cible:
         return formule
     return Translator("=" + formule, origin=origine).translate_formula(cible)[1:]
 
 
+_FEUILLE_REF = re.compile(r"^((?:'(?:[^']|'')+'|[^!']+)!)?(.+)$")
+_LIGNES = re.compile(r"^(\$?)(\d+):(\$?)(\d+)$")
+
+
+def _nom_feuille(prefixe: str) -> str:
+    nom = prefixe[:-1]
+    return nom[1:-1].replace("''", "'") if nom.startswith("'") else nom
+
+
+def _recaler_reference(texte: str, feuille: str, renums: dict[str, "_Renumerotation"]) -> str:
+    """Référence (A1, $A$1, A1:B5, 3:7, Feuille!A1…) après suppression de lignes ; #REF! si elle disparaît."""
+    m = _FEUILLE_REF.match(texte)
+    prefixe, corps = m.group(1) or "", m.group(2)
+    renum = renums.get(_nom_feuille(prefixe) if prefixe else feuille)
+    if renum is None:
+        return texte
+    lignes = _LIGNES.match(corps)
+    if lignes:
+        d = int(lignes.group(2)) - renum.avant(int(lignes.group(2)))
+        f = int(lignes.group(4)) - renum.avant(int(lignes.group(4)), inclus=True)
+        return f"{prefixe}{lignes.group(1)}{d}:{lignes.group(3)}{f}" if f >= d else f"{prefixe}#REF!"
+    if not (_CELLULE.match(corps) or (":" in corps and all(_CELLULE.match(x) for x in corps.split(":")))):
+        return texte  # nom défini, colonnes entières (A:A)… : inchangé
+    nouveau = renum.plage(corps)
+    return f"{prefixe}{nouveau}" if nouveau else f"{prefixe}#REF!"
+
+
+def _recaler(formule: str, feuille: str, renums: dict[str, "_Renumerotation"]) -> str:
+    """Formule (sans « = ») dont les références sont recalées après suppression de lignes."""
+    tok = Tokenizer("=" + formule)
+    for t in tok.items:
+        if t.type == Token.OPERAND and t.subtype == Token.RANGE:
+            t.value = _recaler_reference(t.value, feuille, renums)
+    return tok.render()[1:]
+
+
+_CELLULE_XML = re.compile(r'<c r="([A-Z]+\d+)"(?:[^>]*/>|[^>]*>.*?</c>)', flags=re.S)
+_FORMULE_XML = re.compile(r"<f(\s[^>]*)?(?:/>|>(.*?)</f>)", flags=re.S)
+
+
 def _cellules_partagees(xml: str) -> dict[str, tuple[str, str]]:
-    """{si: (texte de la formule, cellule maître)} pour les formules partagées."""
+    """{si: (texte de la formule, cellule maître)} pour les formules partagées. Chaque cellule est lue
+    séparément ; l'ordre des attributs de <f> n'importe pas."""
     maitres = {}
-    for m in re.finditer(r'<c r="([A-Z]+\d+)"[^>]*>(?:(?!</c>).)*?<f t="shared" ref="[^"]*" si="(\d+)"[^>]*>(.*?)</f>',
-                         xml, flags=re.S):
-        maitres[m.group(2)] = (html.unescape(m.group(3)), m.group(1))
+    for c in _CELLULE_XML.finditer(xml):
+        f = _FORMULE_XML.search(c.group(0))
+        if not f or f.group(2) is None:
+            continue
+        attrs = f.group(1) or ""
+        si = re.search(r'\ssi="(\d+)"', attrs)
+        if re.search(r'\st="shared"', attrs) and si and re.search(r"\sref=", attrs):
+            maitres[si.group(1)] = (html.unescape(f.group(2)), c.group(1))
     return maitres
 
 
-def _feuille_sans_lignes(xml: str, retirees: set[int]) -> str:
+def _feuille_sans_lignes(xml: str, retirees: set[int], feuille: str = "",
+                         renums: dict[str, _Renumerotation] | None = None) -> str:
+    """feuille : nom de l'onglet ; renums : renumérotation de chaque onglet modifié (références croisées)."""
     renum = _Renumerotation(retirees)
+    renums = {**(renums or {}), feuille: renum}
     maitres = _cellules_partagees(xml)
 
     def _cellule(m: re.Match) -> str:
@@ -93,16 +156,16 @@ def _feuille_sans_lignes(xml: str, retirees: set[int]) -> str:
         col, lig = ancienne.group(1), int(ancienne.group(2))
         nouvelle = f"{col}{renum.ligne(lig)}"
         c = c.replace(f'r="{col}{lig}"', f'r="{nouvelle}"', 1)
-        f = re.search(r"<f(\s[^>]*)?(?:/>|>(.*?)</f>)", c, flags=re.S)
+        f = _FORMULE_XML.search(c)
         if f:
             attrs = f.group(1) or ""
-            if 't="shared"' in attrs:
-                si = re.search(r'si="(\d+)"', attrs).group(1)
+            if re.search(r'\st="shared"', attrs):
+                si = re.search(r'\ssi="(\d+)"', attrs).group(1)
                 texte, maitre = maitres[si]
-                formule = _deplacer(_deplacer(texte, maitre, f"{col}{lig}"), f"{col}{lig}", nouvelle)
+                formule = _recaler(_deplacer(texte, maitre, f"{col}{lig}"), feuille, renums)
                 c = c.replace(f.group(0), f"<f>{escape(formule)}</f>", 1)
-            elif "t=" not in attrs and f.group(2) is not None:  # formule simple (les matricielles ne sont pas touchées)
-                formule = _deplacer(html.unescape(f.group(2)), f"{col}{lig}", nouvelle)
+            elif not re.search(r"\st=", attrs) and f.group(2) is not None:  # formule simple (matricielles non touchées)
+                formule = _recaler(html.unescape(f.group(2)), feuille, renums)
                 c = c.replace(f.group(0), f"<f{attrs}>{escape(formule)}</f>", 1)
         return c
 
@@ -112,7 +175,7 @@ def _feuille_sans_lignes(xml: str, retirees: set[int]) -> str:
         if nouvelle is None:
             return ""
         row = re.sub(r'^<row r="\d+"', f'<row r="{nouvelle}"', m.group(0))
-        return re.sub(r"<c r=\"[A-Z]+\d+\"(?:[^>]*/>|[^>]*>.*?</c>)", _cellule, row, flags=re.S)
+        return _CELLULE_XML.sub(_cellule, row)
 
     debut, fin = xml.index("<sheetData"), xml.index("</sheetData>")
     donnees = re.sub(r'<row r="(\d+)"(?:[^>]*/>|[^>]*>.*?</row>)', _ligne, xml[debut:fin], flags=re.S)
@@ -132,7 +195,29 @@ def _feuille_sans_lignes(xml: str, retirees: set[int]) -> str:
         return "" if nouveau is None else m.group(0).replace(f'ref="{ref}"', f'ref="{nouveau}"', 1)
 
     queue = re.sub(r"<(?:mergeCell|hyperlink) [^>]*/>", _avec_ref, queue)
-    queue = re.sub(r"<dataValidation [^>]*>", lambda m: _attribut("sqref", m.group(0), sqref=True), queue)
+    def _validation(m: re.Match) -> str:
+        bloc = m.group(0)
+        ancien = re.search(r'\ssqref="([^"]*)"', bloc)
+        if not ancien:
+            return bloc
+        nouveau = renum.sqref(ancien.group(1))
+        return "" if nouveau is None else bloc.replace(f'sqref="{ancien.group(1)}"', f'sqref="{nouveau}"', 1)
+
+    queue = re.sub(r"<dataValidation [^>]*?(?:/>|>.*?</dataValidation>)", _validation, queue, flags=re.S)
+    queue = re.sub(r'<dataValidations([^>]*?)count="\d+"([^>]*)>(.*?)</dataValidations>',
+                   lambda m: (f'<dataValidations{m.group(1)}count="{m.group(3).count("<dataValidation ")}"'
+                              f'{m.group(2)}>{m.group(3)}</dataValidations>') if "<dataValidation " in m.group(3) else "",
+                   queue, flags=re.S)
+
+    def _coin(sqref: str) -> tuple[int, int] | None:
+        """(colonne, ligne) du coin haut-gauche de l'ensemble des plages (référence des formules de MFC)."""
+        coins = []
+        for r in sqref.split():
+            for x in r.split(":"):
+                c = _CELLULE.match(x)
+                if c:
+                    coins.append((column_index_from_string(c.group(2)), int(c.group(4))))
+        return (min(c for c, _ in coins), min(l for _, l in coins)) if coins else None
 
     def _mfc(m: re.Match) -> str:
         bloc = m.group(0)
@@ -140,12 +225,14 @@ def _feuille_sans_lignes(xml: str, retirees: set[int]) -> str:
         nouveau = renum.sqref(ancien)
         if nouveau is None:
             return ""
-        # formules relatives à la première cellule de la plage : déplacées comme elle
-        o, n = ancien.split()[0].split(":")[0], nouveau.split()[0].split(":")[0]
         bloc = bloc.replace(f'sqref="{ancien}"', f'sqref="{nouveau}"', 1)
-        if _CELLULE.match(o) and _CELLULE.match(n) and o != n:
+        coin, coin_nouveau = _coin(ancien), _coin(nouveau)
+        if coin and coin_nouveau:
+            # formule écrite pour l'ancien coin : recopiée sur la ligne d'origine du nouveau coin, puis recalée
+            o = f"{get_column_letter(coin[0])}{coin[1]}"
+            d = f"{get_column_letter(coin[0])}{renum.ancienne(coin_nouveau[1])}"
             bloc = re.sub(r"<formula>(.*?)</formula>", lambda f: "<formula>" + escape(
-                _deplacer(html.unescape(f.group(1)), o.replace("$", ""), n.replace("$", ""))) + "</formula>",
+                _recaler(_deplacer(html.unescape(f.group(1)), o, d), feuille, renums)) + "</formula>",
                 bloc, flags=re.S)
         return bloc
 
@@ -174,8 +261,19 @@ def supprimer_lignes(data: bytes, lignes: dict[str, set[int]]) -> bytes:
     if inconnus:
         raise ValueError("Onglet(s) introuvable(s) : " + ", ".join(sorted(inconnus)))
 
-    remplaces = {chemins[t]: _feuille_sans_lignes(zin.read(chemins[t]).decode("utf-8"), l).encode("utf-8")
-                 for t, l in lignes.items()}
+    renums = {t: _Renumerotation(l) for t, l in lignes.items()}
+    feuilles = {t: zin.read(chemins[t]).decode("utf-8") for t in lignes}
+    avec_tableau = [t for t, x in feuilles.items() if "<tablePart" in x]
+    if avec_tableau:  # la plage d'un tableau Excel (tables/*.xml) n'est pas recalée : on refuse plutôt qu'abîmer
+        raise ValueError("Suppression de lignes impossible : l'onglet " + ", ".join(f"« {t} »" for t in avec_tableau)
+                         + " contient un tableau Excel (Insertion > Tableau). Convertissez-le en plage puis recommencez.")
+    remplaces = {chemins[t]: _feuille_sans_lignes(x, lignes[t], t, renums).encode("utf-8") for t, x in feuilles.items()}
+    # noms définis (zone du filtre _FilterDatabase, zone d'impression…) qui visent les onglets modifiés
+    wb_nouveau = re.sub(r"(<definedName [^>]*>)(.*?)(</definedName>)",
+                        lambda m: m.group(1) + escape(_recaler(html.unescape(m.group(2)), "", renums)) + m.group(3),
+                        wb_xml, flags=re.S)
+    if wb_nouveau != wb_xml:
+        remplaces["xl/workbook.xml"] = wb_nouveau.encode("utf-8")
     retires = set()
     if "xl/calcChain.xml" in zin.namelist():
         retires.add("xl/calcChain.xml")

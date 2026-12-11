@@ -16,21 +16,21 @@ SHEET_DST = "par planteur"
 SHEET_SRC_NOMS = (SHEET_SRC, "Per farm")
 SHEET_DST_NOMS = (SHEET_DST, "Per farmer")
 # colonne du nom du producteur dans « par planteur » (lue seulement, jamais écrite)
-NOM_COLS = ("Producer Name", "Nom Producteur", "Producteur", "Nom et Prénoms", "Nom")
+NOM_COLS = ("Producer Name", "Farmer Name", "Nom Producteur", "Producteur", "Nom et Prénoms", "Nom")
 
 # en-têtes acceptés (le premier sert dans les messages d'erreur)
 SRC_COLS = {
-    "producer": ("Code Producteur",),
-    "plantation": ("Code Plantation",),
-    "area": ("Aire (Ha)",),
-    "gender": ("Genre",),
+    "producer": ("Code Producteur", "Farmer Code"),
+    "plantation": ("Code Plantation", "Farm Code"),
+    "area": ("Aire (Ha)", "Area (Ha)"),
+    "gender": ("Genre", "Gender"),
     "section": ("Section",),
-    "yield": ("Rendement moyen (kg/ha)",),
-    "estimation": ("Estimation moyenne (kg)",),
+    "yield": ("Rendement moyen (kg/ha)", "Average Yield (kg/ha)"),
+    "estimation": ("Estimation moyenne (kg)", "Average Estimation (kg)"),
     "certification": ("Certification",),
-    "warehouse": ("Nom entrepot", "Nom entrep"),
+    "warehouse": ("Nom entrepot", "Nom entrep", "Warehouse Name"),
     "coop": ("Cooperative/Group Name",),
-    "country": ("Pays",),
+    "country": ("Pays", "Country"),
     "type": ("Type",),
 }
 

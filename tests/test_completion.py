@@ -45,7 +45,7 @@ class TestDomaine(unittest.TestCase):
         self.assertEqual(g.valeurs, {2: "F", 3: "F"})  # dominante par surface (2,5 ha F > 1,5 ha M)
         self.assertEqual(set(g.sources.values()), {SRC_OCEAN})
         r = self._planteurs("Rendement moyen (kg/ha)")
-        self.assertEqual(r.valeurs, {2: 1200, 3: 650.0})  # FT : somme 500 + 700 ; RA 1300/2
+        self.assertEqual(r.valeurs, {2: 650.0, 3: 650.0})  # FT : (500 + 2100) / (1 + 3) ; RA 1300/2
         self.assertEqual(r.sources, {2: SRC_FT, 3: SRC_RA})
         e = self._planteurs("Estimation moyenne (kg)")
         self.assertEqual(e.valeurs, {2: 2600, 3: 1300.0})
@@ -60,8 +60,14 @@ class TestDomaine(unittest.TestCase):
                                 "Code Plantation", _refs())
         e = completer_planteurs("Estimation moyenne (kg)", PER_FARMER, "Farmer Code", pf, "Code Producteur",
                                 "Code Plantation", _refs())
-        self.assertEqual(r.valeurs, {2: 1000, 3: 650.0})  # somme 600 + 400 ; ECA3 vide → RA 1300/2
+        # pondéré : (900 + 1000) / (1,5 + 2,5) ; ECA3 vide → RA 1300/2
+        self.assertEqual(r.valeurs, {2: 475.0, 3: 650.0})
         self.assertEqual(r.sources, {2: SRC_OCEAN, 3: SRC_RA})
+        # sans colonne Estimation : rendement × aire de chaque plantation, (600×1,5 + 400×2,5) / 4
+        r2 = completer_planteurs("Rendement moyen (kg/ha)", PER_FARMER, "Farmer Code",
+                                 pf.drop(columns="Estimation moyenne (kg)"), "Code Producteur", "Code Plantation",
+                                 _refs())
+        self.assertEqual(r2.valeurs, {2: 475.0, 3: 650.0})
         self.assertEqual(e.valeurs, {2: 1900, 3: 1300.0})
         self.assertEqual(e.sources, {2: SRC_OCEAN, 3: SRC_RA})
 

@@ -10,17 +10,21 @@ import streamlit as st
 
 from traca.application import completion as cas
 from traca.application.conformite import FICHIERS_DEFAUT, FICHIERS_DU_POSTE
+from traca.domaine.entetes import canon
 from traca.infrastructure import fichiers
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier, pour_affichage
 from traca.presentation.streamlit.format import fmt
 
-# Registre proposé par défaut : le nouveau registre sans les planteurs retirés, s'il a été exporté.
-REGISTRE_DEFAUT = fichiers.RACINE / f"{FICHIERS_DEFAUT['OCEAN'].stem} - sans absents RA FT.xlsx"
+# Registre proposé par défaut : le fichier propre (page Conformité), s'il a été exporté dans le projet.
+REGISTRE_DEFAUT = next((p for p in (fichiers.RACINE / f"{FICHIERS_DEFAUT['OCEAN'].stem} - {n}.xlsx"
+                                    for n in ("propre RA FT", "sans absents RA FT")) if p.exists()),
+                       fichiers.RACINE / f"{FICHIERS_DEFAUT['OCEAN'].stem} - sans absents RA FT.xlsx")
 
 
 @st.cache_data(show_spinner="Complétion du registre selon la référence…", max_entries=3)
-def completer(registre: bytes, reference: bytes, ft: bytes, ra: bytes, remplacer: bool) -> cas.ResultatCompletion:
+def completer(registre: bytes, reference: bytes, ft: bytes | None, ra: bytes | None,
+              remplacer: bool) -> cas.ResultatCompletion:
     return cas.completer(registre, reference, ft, ra, cas.REMPLACEMENTS if remplacer else None)
 
 
@@ -61,14 +65,19 @@ with c2:
     nom_ref, data_ref = choisir_fichier("compl_reference", "Référence du registre", "Référence du registre OCEAN",
                                         cas.fichiers_reference,
                                         "Importez la référence (REFERENCE_REGISTRE_OCEAN.xlsx).")
-with c3:
-    _, data_ft = choisir_fichier("fairtrade", "Référentiel Fairtrade", "Référentiel Fairtrade",
-                                 FICHIERS_DU_POSTE["FT"], "Importez le registre Fairtrade.")
+with c3:  # FT et RA facultatifs : un seul suffit (ex. coopérative certifiée RA seulement)
+    ft = choisir_fichier("fairtrade", "Référentiel Fairtrade", "Référentiel Fairtrade",
+                         FICHIERS_DU_POSTE["FT"], "Importez le registre Fairtrade.", facultatif=True)
 with c4:
-    _, data_ra = choisir_fichier("conf_ra", "Référentiel RA", "Référentiel RA", FICHIERS_DU_POSTE["RA"],
-                                 "Importez le registre RA.")
+    ra = choisir_fichier("conf_ra", "Référentiel RA", "Référentiel RA", FICHIERS_DU_POSTE["RA"],
+                         "Importez le registre RA.", facultatif=True)
+data_ft, data_ra = (ft[1] if ft else None), (ra[1] if ra else None)
 st.caption("Les référentiels FT et RA donnent la Certification (« FT/RA » si le code est dans les deux, sinon « FT » "
-           "ou « RA ») et servent de secours quand « Per farm » n'a pas de valeur.")
+           "ou « RA ») et servent de secours quand « Per farm » n'a pas de valeur. Un seul suffit.")
+if ft is None and ra is None:
+    st.warning("Aucun référentiel chargé : seules les colonnes de « Per farmer » déduites de « Per farm » seront "
+               "remplies ; Certification, coordonnées et remplacements FT/RA ne seront pas faits.",
+               icon=":material/warning:")
 
 remplacer = st.toggle(
     "Remplacer dans « Per farm » l'Aire, le Rendement moyen et l'Estimation moyenne par les valeurs des référentiels",
@@ -84,8 +93,9 @@ except (ValueError, KeyError) as exc:
     st.stop()
 
 r = res.rapport
-ajoutees = r[r["Statut"] == "Ajoutée"]
+ajoutees = r[r["Statut"].isin([cas.AJOUTEE, cas.REMPLIE])]  # ajoutées, ou présentes vides remplies
 remplacees = r[r["Statut"] == cas.REMPLACEE]
+recalculees = r[r["Statut"] == cas.RECALCULEE]
 presentes = r[r["Statut"].str.startswith("Déjà")]
 absents = r[r["Statut"].str.startswith("Onglet absent")]
 
@@ -96,14 +106,21 @@ if len(remplacees):
         zip(remplacees["Colonne de la référence"], remplacees["Valeurs modifiées"], remplacees["Cellules remplies"]))
         + " (FT, sinon RA ; les autres étaient déjà identiques).", title="Valeurs remplacées",
         icon=":material/find_replace:")
+if len(recalculees):
+    st.info("**Per farmer** : " + " · ".join(
+        f"{c} — {fmt(m)} valeur(s) recalculée(s) sur {fmt(n)}" for c, m, n in
+        zip(recalculees["Colonne de la référence"], recalculees["Valeurs modifiées"], recalculees["Cellules remplies"]))
+        + " (somme des valeurs remplacées de « Per farm »).", title="Valeurs recalculées", icon=":material/functions:")
 if ajoutees.empty and remplacees.empty:
     st.success(f"« {nom_reg} » contient déjà les {fmt(len(r))} colonnes de la référence : rien à compléter.",
                title="Registre déjà complet", icon=":material/task_alt:")
 if len(ajoutees):
     par_onglet = ajoutees.groupby("Onglet", sort=False).size()
-    st.info(f"**{fmt(len(ajoutees))} colonne(s) ajoutée(s)** "
+    n_remplies = int((ajoutees["Statut"] == cas.REMPLIE).sum())
+    st.info(f"**{fmt(len(ajoutees))} colonne(s) ajoutée(s) ou remplie(s)** "
             f"({', '.join(f'{fmt(n)} dans « {o.strip()} »' for o, n in par_onglet.items())}) · "
-            f"{fmt(len(presentes))} déjà présente(s), laissées telles quelles.",
+            + (f"dont {fmt(n_remplies)} présente(s) mais vide(s), remplie(s) en place · " if n_remplies else "")
+            + f"{fmt(len(presentes))} déjà présente(s), laissées telles quelles.",
             title="Colonnes à compléter", icon=":material/playlist_add:")
 if len(ajoutees) or len(remplacees):
     st.download_button(
@@ -118,9 +135,9 @@ if len(absents):
 
 with st.container(horizontal=True):
     st.metric("Colonnes de la référence", fmt(len(r)), border=True)
-    st.metric("Déjà présentes", fmt(len(presentes) + len(remplacees)), border=True,
-              help=f"dont {fmt(len(remplacees))} dont les valeurs ont été remplacées")
-    st.metric("Ajoutées", fmt(len(ajoutees)), border=True)
+    st.metric("Déjà présentes", fmt(len(presentes) + len(remplacees) + len(recalculees)), border=True,
+              help=f"dont {fmt(len(remplacees))} remplacée(s) et {fmt(len(recalculees))} recalculée(s)")
+    st.metric("Ajoutées ou remplies", fmt(len(ajoutees)), border=True)
     st.metric("Cellules remplies", fmt(ajoutees["Cellules remplies"].sum()), border=True,
               help=f"{fmt(ajoutees['Lignes sans valeur'].sum())} cellule(s) restée(s) vide(s)")
 
@@ -131,22 +148,23 @@ with st.container(key="carte-compl-rapport"):
     for onglet, nom in zip(st.tabs([o.strip() for o in onglets]), onglets):
         with onglet:
             t = r[r["Onglet"] == nom].drop(columns="Onglet")
-            if not t["Statut"].isin(["Ajoutée", cas.REMPLACEE]).any():
+            if not t["Statut"].isin([cas.AJOUTEE, cas.REMPLIE, cas.REMPLACEE, cas.RECALCULEE]).any():
                 t = t[["Colonne de la référence", "Statut"]]
             st.dataframe(t, hide_index=True, alt=f"Colonnes de la référence : onglet {nom.strip()}",
                          column_config={"Règle": st.column_config.TextColumn(width="large")})
 
 # ------------------------------------------------------------------ aperçu
-if len(ajoutees) or len(remplacees):
+if len(ajoutees) or len(remplacees) or len(recalculees):
     with st.container(key="carte-compl-apercu"):
         hb.entete_carte("Aperçu du registre complété", "Colonnes ajoutées (en fin de tableau) ou remplacées · "
                                                          "« Ligne » = ligne Excel")
-        modifies = pd.concat([ajoutees, remplacees])
+        modifies = pd.concat([ajoutees, remplacees, recalculees])
         tables = apercu(res.fichier, tuple(dict.fromkeys(modifies["Onglet"])))
         for onglet, (nom, tab) in zip(st.tabs([n.strip() for n in tables]), tables.items()):
             with onglet:
                 nouvelles = list(modifies.loc[modifies["Onglet"].str.strip() == nom.strip(), "Colonne de la référence"])
-                garder = [c for c in tab.columns if c in nouvelles or c in (tab.columns[0], "Code Plantation")]
+                voulues = {canon(c) for c in nouvelles} | {canon("Code Plantation")}
+                garder = [c for c in tab.columns if c == tab.columns[0] or canon(c) in voulues]
                 toutes = st.toggle("Afficher toutes les colonnes", key=f"compl_toutes_{nom}")
                 vue = tab if toutes else tab[garder]
                 st.dataframe(pour_affichage(vue), height=420, alt=f"Aperçu de l'onglet {nom.strip()} complété")

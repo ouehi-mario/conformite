@@ -8,13 +8,13 @@ from traca.domaine.codes import _norm_header
 
 REG_COLS = {
     "code": ["Code planteur", "farmer id", "Code Producteur", "Farmer Code"],
-    "nom": ["Producteur", "Producer Name", "Nom Producteur", "Nom et Prénoms"],
-    "aire": ["Aire total (ha)", "Total Area (Ha)", "Aire (Ha)"],
+    "nom": ["Producteur", "Producer Name", "Farmer Name", "Nom Producteur", "Nom et Prénoms"],
+    "aire": ["Aire total (ha)", "Total Area (Ha)", "Aire (Ha)", "Area (Ha)", "Area(ha)", "Aire(ha)"],
     "genre": ["Genre", "Gender"],
     "section": ["Section"],
-    "nb_plantations": ["#plantations", "#nb farms"],
+    "nb_plantations": ["#plantations", "#nb farms", "#farms"],
     "rdt_moyen": ["Rendement moyen (kg/ha)", "Average Yield (kg/ha)"],
-    "estimation": ["Estimation (Kg)", "Estimation moyenne (kg)"],
+    "estimation": ["Estimation (Kg)", "Estimation moyenne (kg)", "Average Estimation (kg)"],
     "rdt_max": ["Rendement Maximum (Kg/Ha)"],
     "estimation_max": ["Estimation Maximum (Kg)"],
 }
@@ -26,16 +26,16 @@ LIV_COLS = {
     "date": ["Date of purchase from cooperative", "Date Livraison", "Date de livraison", "Date"],
     "certification": ["Certification"],
     "farmer_id": ["Farmer_ID", "Code Planteur", "Code producteur"],
-    "farm_id": ["Farm_ID", "Code Plantation"],
+    "farm_id": ["Farm_ID", "Code Plantation", "Farm Code"],
     "poids": ["Net Weight (KG)", "Poids Net (kg)", "Poids net", "Poids"],
     "exportateur": ["Exporter", "Client", "Exportateur"],
     "sacs": ["Nb Sacs", "Nombre de sacs", "NBRE SACS"],
     "sacs_calcule": ["Nb Sacs (calculé)"],
 }
 CODES_PLANTEUR = {"code planteur", "farmer id", "code producteur", "farmer code"}
-AIRES = {"aire total (ha)", "total area (ha)", "aire (ha)"}
+AIRES = {"aire total (ha)", "total area (ha)", "aire (ha)", "area (ha)", "area(ha)", "aire(ha)"}
 CODES_PLANTATION = {"code plantation", "farm id", "farm_id", "farm code"}
-NOMS = {"producteur", "producer name", "nom producteur", "nom et prenoms", "nom"}
+NOMS = {"producteur", "producer name", "farmer name", "nom producteur", "nom et prenoms", "nom"}
 
 
 def _rename(df: pd.DataFrame, mapping: dict[str, list[str]]) -> pd.DataFrame:

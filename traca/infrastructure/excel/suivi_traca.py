@@ -220,7 +220,7 @@ def to_excel(table: pd.DataFrame, lots: list[str], ind: dict, titre: str = TITRE
     # Mises en forme conditionnelles identiques
     if len(table):
         ws.conditional_formatting.add(f"O{r0}:O{last_row}",
-                                      CellIsRule(operator="greaterThan", formula=["0.7"],
+                                      CellIsRule(operator="greaterThanOrEqual", formula=["0.7"],
                                                  font=Font(bold=True, color="FFC00000")))
         ws.conditional_formatting.add(
             f"P{r0}:P{last_row}",

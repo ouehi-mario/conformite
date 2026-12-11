@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from traca.domaine.codes import plantation_incoherente
+
 SHEET_NAME = "SUIVI TRACA  25-26"
 TITRE = "SUIVI LIVRAISON (RA) SOCAMEA  25-26"
 EXPLICATION = ("Calculé automatiquement depuis les feuilles Registre (Par_planteur) et Livraison (OCEAN). "
@@ -50,6 +52,7 @@ OBS_HORS = "Hors registre"
 OBS_INCOH = "Code plantation incohérent"
 OBS_AUCUNE = "Aucune livraison"
 OBS_DEP = "Dépassement"
+OBS_SANS_EST = "Livré sans estimation"
 
 
 def lot_col(i: int, lot: str, sous: str) -> str:
@@ -125,7 +128,8 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
     brut_col = "farmer_id_brut" if "farmer_id_brut" in liv else "farmer_id"
     variantes = liv.groupby("farmer_id")[brut_col].agg(lambda s: sorted({str(x) for x in s if str(x)}))
     reg_brut = {str(x) for x in reg_u.get("code_brut", reg_u["code"])} if len(reg_u) else set()
-    incoh_mask = ~liv.apply(lambda r: r["farm_id"].startswith(r["farmer_id"] + "-"), axis=1)
+    incoh_mask = pd.Series([plantation_incoherente(f, c) for f, c in zip(liv["farm_id"], liv["farmer_id"])],
+                           index=liv.index, dtype=bool)
     incoh_codes = set(liv.loc[incoh_mask, "farmer_id"])
     if "sacs" not in liv:
         liv["sacs"] = pd.NA
@@ -152,10 +156,8 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
             "NBRE PLANTATIONS": (r["nb_plantations"] if r is not None and pd.notna(r["nb_plantations"]) else 0),
             "Sup. cacao (Ha)": (float(r["aire"]) if r is not None and pd.notna(r["aire"]) else 0.0),
         }
-        if r is not None:
-            est = r["aire"] * r["rdt_moyen"] if pd.notna(r["rdt_moyen"]) and pd.notna(r["aire"]) else 0.0
-        else:
-            est = 0.0
+        # Estimation du registre (complétée par surface × rendement moyen quand elle est absente)
+        est = float(r["estimation"]) if r is not None and pd.notna(r["estimation"]) else 0.0
         row["Estimation (Kg)"] = float(est)
         row["Rendement (Kg/Ha)"] = est / row["Sup. cacao (Ha)"] if row["Sup. cacao (Ha)"] else 0.0
         if r is not None:
@@ -187,7 +189,9 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
             obs = OBS_INCOH
         elif total == 0:
             obs = OBS_AUCUNE
-        elif taux > SEUIL:
+        elif not est:
+            obs = OBS_SANS_EST
+        elif taux >= SEUIL:
             obs = OBS_DEP
         else:
             obs = ""

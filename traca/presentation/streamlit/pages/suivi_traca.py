@@ -31,7 +31,7 @@ def verifier(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
 
 def on_edit():
     """Reporte les cellules NBRE SACS / N° BA modifiées dans les saisies, puis enregistre."""
-    edits = st.session_state.get("traca_editor", {}).get("edited_rows", {})
+    edits = st.session_state.get(st.session_state.get("_traca_editor_cle", ""), {}).get("edited_rows", {})
     codes = st.session_state.get("_traca_codes", [])
     saisies = st.session_state["traca_saisies"]
     for pos, changes in edits.items():
@@ -131,7 +131,7 @@ if ind["ajoutes"]:
 
 with st.container(horizontal=True):
     st.metric("TOTAL · Sup. cacao (Ha)", fmt(tot["Sup. cacao (Ha)"], 2), border=True)
-    st.metric("Estimation max (Kg)", fmt(tot["Estimation (Kg)"]), border=True)
+    st.metric("Estimation (Kg)", fmt(tot["Estimation (Kg)"]), border=True)
     st.metric("Nbre de livraisons", fmt(tot["NBRE DE LIVRAISON"]), border=True)
     st.metric("Liv. total 2025-2026 (Kg)", fmt(tot["LIV TOTAL 2025-2026 (Kg)"]), border=True)
     st.metric("Reste à livrer (Kg)", fmt(tot["RESTE A LIVRER (Kg)"]), border=True)
@@ -147,7 +147,7 @@ st.download_button("Télécharger la feuille SUIVI TRACA (Excel, même mise en p
 
 # ------------------------------------------------------------------ filtres (filtre automatique de la ligne 7)
 with st.container(horizontal=True, vertical_alignment="bottom"):
-    obs_opts = ["(vide)", stt.OBS_DEP, stt.OBS_AUCUNE, stt.OBS_INCOH, stt.OBS_HORS]
+    obs_opts = ["(vide)", stt.OBS_DEP, stt.OBS_SANS_EST, stt.OBS_AUCUNE, stt.OBS_INCOH, stt.OBS_HORS]
     obs = st.multiselect("OBSERVATION", obs_opts, key="traca_obs", placeholder="Toutes")
     secs = st.multiselect("SECTION", sorted(s for s in table["SECTION"].unique() if s), key="traca_sec",
                           placeholder="Toutes")
@@ -181,6 +181,10 @@ if recherche:
               | vue["NOMS"].astype(str).str.contains(recherche, case=False, regex=False)]
 vue = vue.reset_index(drop=True)
 st.session_state["_traca_codes"] = list(vue["_cle"])
+# Les cellules modifiées du tableau sont repérées par leur position : la clé du tableau change avec l'ordre
+# et les filtres des lignes, sinon une saisie passerait sur un autre planteur quand les lignes bougent.
+CLE_EDITEUR = f"traca_editor_{hash(tuple(vue['_cle']))}"
+st.session_state["_traca_editor_cle"] = CLE_EDITEUR
 
 # ------------------------------------------------------------------ tableau (ligne 8 et suivantes)
 indices = [i for i, lab in enumerate(lot_labels, start=1) if not lots_vus or lab in lots_vus]
@@ -225,7 +229,7 @@ for c in colonnes:
 def couleurs(df: pd.DataFrame) -> pd.DataFrame:
     """Mises en forme conditionnelles de la feuille."""
     styles = pd.DataFrame("", index=df.index, columns=df.columns)
-    styles.loc[df["% LIV"] > stt.SEUIL, "% LIV"] = "color: #C00000; font-weight: bold"
+    styles.loc[df["% LIV"] >= stt.SEUIL, "% LIV"] = "color: #C00000; font-weight: bold"
     alerte = df["OBSERVATION"].str.startswith("⚠️")
     styles.loc[alerte, "OBSERVATION"] = "background-color: #FFEB9C; color: #9C5700"
     for c in ("CODE PLANTATION (Livraison)", "CODE PLANTEUR LIVRAISON"):
@@ -265,7 +269,7 @@ else:
                + "Choisissez quelques « Chargements affichés » ou filtrez les lignes pour retrouver les couleurs.")
 st.data_editor(
     affiche.style.apply(couleurs, axis=None) if avec_couleurs else affiche,
-    key="traca_editor",
+    key=CLE_EDITEUR,
     hide_index=True,
     num_rows="fixed",
     disabled=[c for c in colonnes if c not in saisie_cols],

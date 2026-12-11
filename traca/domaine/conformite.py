@@ -1,24 +1,28 @@
 """Conformité d'un registre (OCEAN) à un référentiel (RA, Fairtrade) : présence des codes,
 doublons, champs vides ou suspects.
 
+Un code retrouvé seulement à un format près (« SOL-1 P1 » pour « SOL-1-P1 ») compte comme trouvé
+(taux de conformité, fichier propre) mais il est signalé « à vérifier » (règle validée).
+
 Les codes sont seulement normalisés pour la comparaison ; les valeurs d'origine sont restituées
 telles quelles. Une colonne est passée sous forme de Series dont l'index est le numéro de ligne Excel."""
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
 import pandas as pd
 
 TROUVE = "Trouvé"
-FORMAT_DIFFERENT = "Trouvé – format différent"
+FORMAT_DIFFERENT = "Trouvé à un format près (à vérifier)"
 ABSENT = "Absent du référentiel"
 
 # Types d'anomalie (une ligne par anomalie dans le détail)
 A_ABSENT = "Absent du référentiel"
-A_FORMAT = "Trouvé à un format près"
+A_FORMAT = "Trouvé à un format près (à vérifier)"
 A_REF_SEUL = "Présent seulement dans le référentiel"
 A_DOUBLON = "Doublon"
 A_SUSPECT = "Champ vide ou suspect"
@@ -41,9 +45,11 @@ def cle_exacte(v) -> str:
 
 def cle_format(v) -> str:
     """Comparaison à un format près : seuls comptent les blocs de lettres et de nombres (zéros de tête
-    retirés), dans l'ordre. « ECA 0001 », « eca-1 », « ECA0001 » → « ECA|1 ». Les séparateurs sont
-    conservés comme frontières, pour que ECA0001-11 et ECA0011-1 restent distincts."""
-    blocs = re.findall(r"[A-Z]+|\d+", cle_exacte(v))
+    retirés, accents ignorés), dans l'ordre. « ECA 0001 », « eca-1 », « ECA0001 » → « ECA|1 » ;
+    « SOL-TAÏ-0002 P1 » et « SOL-TAI-0002-P1 » → « SOL|TAI|2|P|1 ». Les séparateurs sont conservés
+    comme frontières, pour que ECA0001-11 et ECA0011-1 restent distincts."""
+    sans_accents = "".join(c for c in unicodedata.normalize("NFKD", cle_exacte(v)) if not unicodedata.combining(c))
+    blocs = re.findall(r"[A-Z]+|\d+", sans_accents)
     return "|".join(str(int(b)) if b.isdigit() else b for b in blocs)
 
 
@@ -129,7 +135,7 @@ def comparer(ocean: pd.Series, ref: pd.Series) -> Comparaison:
             anomalies.append([A_ABSENT, OCEAN, brut, _lignes(lignes), "", "", ""])
         elif statut == FORMAT_DIFFERENT:
             anomalies.append([A_FORMAT, OCEAN, brut, _lignes(lignes), brut_ref, lignes_ref,
-                              "Même code écrit différemment"])
+                              "Compté comme trouvé ; à vérifier : même code écrit différemment"])
 
     # Codes OCEAN trouvés à un format près : leur code référentiel n'est pas « seulement dans le référentiel ».
     ref_seuls = [k for k in g_ref if k not in trouves_ref]
@@ -160,16 +166,19 @@ def comparer(ocean: pd.Series, ref: pd.Series) -> Comparaison:
                                                    "Code référentiel", "Lignes référentiel"])
     n = len(g_oc)
     nb = statuts["Statut"].value_counts()
+    exacts, format_pres = int(nb.get(TROUVE, 0)), int(nb.get(FORMAT_DIFFERENT, 0))
     synthese = {
         "Lignes OCEAN": len(ocean), "Codes OCEAN distincts": n,
-        "Trouvés": int(nb.get(TROUVE, 0)), "Trouvés à un format près": int(nb.get(FORMAT_DIFFERENT, 0)),
+        "Trouvés": exacts + format_pres, "Trouvés exactement": exacts,
+        "Trouvés à un format près": format_pres,
         "Absents du référentiel": int(nb.get(ABSENT, 0)),
         "Lignes référentiel": len(ref), "Codes référentiel distincts": len(g_ref),
         "Seulement dans le référentiel": len(ref_seuls),
         "Codes en doublon OCEAN": doublons[OCEAN], "Codes en doublon référentiel": doublons[REFERENTIEL],
         "Valeurs vides ou suspectes OCEAN": suspects[OCEAN],
         "Valeurs vides ou suspectes référentiel": suspects[REFERENTIEL],
-        "Taux de conformité": (int(nb.get(TROUVE, 0)) / n) if n else 0.0,
+        # trouvés exactement + à un format près (ceux-ci restent à vérifier)
+        "Taux de conformité": ((exacts + format_pres) / n) if n else 0.0,
     }
     return Comparaison(statuts, pd.DataFrame(anomalies, columns=COLONNES_ANOMALIES), synthese)
 
@@ -198,26 +207,33 @@ def planteurs_absents(planteurs: pd.DataFrame, col_code: str, absents: dict[str,
 
 
 MOTIF_SANS_PLANTATION = "Sans plantation dans OCEAN"
+MOTIF_PLANTATIONS_ABSENTES = "Toutes ses plantations sont absentes du référentiel"
 
 
 def retraits_registre(planteurs: pd.DataFrame, col_code: str, absents: set[str], motif_absent: str,
-                      parents: pd.Series) -> tuple[pd.DataFrame, list[int]]:
-    """Planteurs à retirer du registre OCEAN, et lignes de plantations qui partent avec eux.
+                      parents: pd.Series, plantations_absentes: set[int] | None = None
+                      ) -> tuple[pd.DataFrame, list[int]]:
+    """Ce qu'il faut retirer du registre OCEAN pour n'y garder que ce qui est dans le référentiel.
 
-    1. les planteurs absents des référentiels (clés exactes `absents`) ;
-    2. parmi les planteurs restants, ceux qui n'ont aucune plantation (chaque planteur gardé doit en avoir).
+    1. les planteurs absents des référentiels (clés exactes `absents`) et leurs plantations ;
+    2. les plantations absentes des référentiels (`plantations_absentes` : lignes Excel de « Per farm ») ;
+    3. parmi les planteurs restants, ceux qui n'ont plus aucune plantation (chaque planteur gardé doit en avoir).
     planteurs : onglet des planteurs (index = ligne Excel) ; parents : code planteur de chaque plantation
     (index = ligne Excel). Renvoie (retraits : lignes d'origine + « Motif du retrait », lignes de plantations)."""
     cles = planteurs[col_code].map(cle_exacte)
     cles_parents = parents.map(cle_exacte)
     retire_absent = cles.isin(absents)
-    plantations_retirees = cles_parents[cles_parents.isin(set(cles[retire_absent]))].index.tolist()
-    restantes = set(cles_parents.drop(plantations_retirees))
+    retirees = set(cles_parents[cles_parents.isin(set(cles[retire_absent]))].index)
+    retirees |= set(plantations_absentes or ()) & set(cles_parents.index)
+    restantes = set(cles_parents.drop(sorted(retirees)))
+    avaient = set(cles_parents)
     sans_plantation = ~retire_absent & ~cles.isin(restantes)
     out = planteurs[retire_absent | sans_plantation].copy()
-    out["Motif du retrait"] = [motif_absent if retire_absent[i] else MOTIF_SANS_PLANTATION for i in out.index]
+    out["Motif du retrait"] = [motif_absent if retire_absent[i] else
+                               MOTIF_PLANTATIONS_ABSENTES if cles[i] in avaient else MOTIF_SANS_PLANTATION
+                               for i in out.index]
     out.index.name = "Ligne OCEAN"
-    return out.reset_index(), plantations_retirees
+    return out.reset_index(), sorted(retirees)
 
 
 def comparer_nombres(ocean_parents: pd.Series, ref_parents: pd.Series) -> pd.DataFrame:

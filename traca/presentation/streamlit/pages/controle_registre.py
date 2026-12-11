@@ -45,7 +45,7 @@ dans_lots = " dans les lots sélectionnés" if lots else ""
 # ------------------------------------------------------------------ verdict
 if len(hors):
     st.error(f"**{fmt(len(hors))} producteur(s)** ont livré **{fmt(poids_hors)} kg** sans figurer dans le "
-             f"registre ({poids_hors / poids_total:.1%} du poids livré). "
+             + (f"registre ({poids_hors / poids_total:.1%} du poids livré). " if poids_total else "registre. ")
              + (f"Pour {fmt(len(avec_sugg))} d'entre eux, un code du registre est suggéré (plantation "
                 "connue ou code très proche) : vérifiez la saisie."
                 if len(avec_sugg) else
@@ -118,7 +118,10 @@ with st.container(key="carte-controle"):
 
     vides = [c for c in (SUGG, "Raison de la suggestion") if not vue[c].ne("").any()]
     choix = st.dataframe(
-        vue.drop(columns=vides), hide_index=True, height=420, on_select="rerun", selection_mode="single-row", key="cr_table",
+        vue.drop(columns=vides), hide_index=True, height=420, on_select="rerun", selection_mode="single-row",
+        # une clé par jeu de filtres : la ligne sélectionnée ne passe pas à un autre producteur (ni hors
+        # du tableau) quand les filtres changent
+        key=f"cr_table_{hash((tuple(lots), statut, sugg, recherche, len(vue)))}",
         alt="Producteurs ayant livré et présence dans le registre",
         column_config={
             "Farmer_ID": st.column_config.TextColumn(pinned=True),
@@ -133,7 +136,7 @@ with st.container(key="carte-controle"):
                            "Controle_registre_livreurs.xlsx", mime=XLSX, icon=":material/download:",
                            on_click="ignore")
 
-    lignes = choix.selection.rows
+    lignes = [i for i in choix.selection.rows if i < len(vue)]
     if lignes:
         p = vue.iloc[lignes[0]]
         titre = f"Livraisons de {p['Farmer_ID']}"

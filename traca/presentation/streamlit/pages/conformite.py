@@ -30,8 +30,8 @@ def calculer(fichiers: tuple, verifications: tuple) -> cas.Resultat:
     return cas.controler({s: d for s, _, d in fichiers}, {s: n for s, n, _ in fichiers}, list(verifications))
 
 
-st.caption("Chaque code planteur et plantation du registre OCEAN est recherché dans les référentiels RA et "
-           "Fairtrade. Les codes sont comparés espaces et casse ignorés ; un code retrouvé seulement à un format "
+st.caption("Chaque code planteur et plantation du registre OCEAN est recherché dans les référentiels RA et/ou "
+           "Fairtrade (un seul suffit). Les codes sont comparés espaces et casse ignorés ; un code retrouvé seulement à un format "
            "près (tirets, zéros…) est une anomalie. Les fichiers sources ne sont jamais modifiés.")
 
 choix = st.pills("Vérifications à faire", [v.nom for v in cas.VERIFICATIONS],
@@ -43,6 +43,8 @@ if not choix:
 choix = [v.nom for v in cas.VERIFICATIONS if v.nom in choix]  # ordre fixe
 
 # ------------------------------------------------------------------ fichiers
+# Registre OCEAN obligatoire ; RA et FT facultatifs : un seul référentiel suffit. Les vérifications
+# d'un référentiel non chargé sont sautées.
 besoins = cas.sources_necessaires(choix)
 fichiers = []
 for col, s in zip(st.columns(len(besoins)), besoins):
@@ -50,8 +52,27 @@ for col, s in zip(st.columns(len(besoins)), besoins):
         prec = f"_{CLES[s]}_local"
         if prec not in st.session_state and cas.FICHIERS_DEFAUT[s].exists():
             st.session_state[prec] = str(cas.FICHIERS_DEFAUT[s])  # fichier validé pour le contrôle
-        nom, data = choisir_fichier(CLES[s], TITRES[s], TITRES[s], cas.FICHIERS_DU_POSTE[s], AIDES[s])
-        fichiers.append((s, nom, data))
+        choisi = choisir_fichier(CLES[s], TITRES[s], TITRES[s], cas.FICHIERS_DU_POSTE[s], AIDES[s],
+                                 facultatif=s != "OCEAN")
+        if choisi is not None:
+            fichiers.append((s, *choisi))
+
+charges = {s for s, _, _ in fichiers}
+referentiels = [s for s in ("RA", "FT") if s in charges]
+if not referentiels:
+    st.info("Chargez au moins un référentiel : RA ou Fairtrade. Un seul suffit pour le contrôle.",
+            icon=":material/upload_file:")
+    st.stop()
+sautees = [n for n in choix if cas.PAR_NOM[n].referentiel not in charges]
+if sautees:
+    st.caption("Sans " + " ni ".join(TITRES[s].replace("Référentiel ", "") for s in ("RA", "FT")
+                                     if s in besoins and s not in charges)
+               + " : vérification(s) non faite(s) — " + ", ".join(cas.PAR_NOM[n].libelle for n in sautees) + ".")
+choix = [n for n in choix if n not in sautees]
+if not choix:
+    st.info("Aucune vérification choisie ne porte sur le référentiel chargé.", icon=":material/checklist:")
+    st.stop()
+suffixe = " ".join(referentiels)   # ex. « RA FT » ou « RA » : référentiels réellement contrôlés
 
 try:
     res = calculer(tuple(fichiers), tuple(choix))
@@ -63,16 +84,17 @@ presence = [v for v in res.verifications if not v.nombres]
 unites = next((v for v in res.verifications if v.nombres), None)
 
 # ------------------------------------------------------------------ verdict
-problemes = []
+# « Trouvé à un format près » compte comme trouvé : ce n'est pas un écart, mais il reste à vérifier.
+problemes, a_verifier = [], []
 for v in presence:
     s = res.comparaisons[v.nom].synthese
-    n_pb = s["Absents du référentiel"] + s["Trouvés à un format près"]
-    if n_pb:
-        problemes.append(f"**{v.libelle}** : {fmt(s['Absents du référentiel'])} absent(s)"
-                         + (f", {fmt(s['Trouvés à un format près'])} à un format près" if s["Trouvés à un format près"] else ""))
+    if s["Absents du référentiel"]:
+        problemes.append(f"**{v.libelle}** : {fmt(s['Absents du référentiel'])} absent(s)")
     if s["Codes en doublon OCEAN"] + s["Codes en doublon référentiel"]:
         problemes.append(f"**{v.libelle}** : {fmt(s['Codes en doublon OCEAN'] + s['Codes en doublon référentiel'])} "
                          "code(s) en doublon")
+    if s["Trouvés à un format près"]:
+        a_verifier.append(f"**{v.libelle}** : {fmt(s['Trouvés à un format près'])} code(s)")
 if res.ecarts_unites is not None and len(res.ecarts_unites):
     problemes.append(f"**{unites.libelle}** : {fmt(len(res.ecarts_unites))} planteur(s) n'ont pas le même nombre "
                      "de plantations dans OCEAN et dans le RA")
@@ -81,14 +103,26 @@ if problemes:
 else:
     st.success("Tous les codes OCEAN contrôlés figurent dans les référentiels, sans doublon.",
                title="Registre conforme", icon=":material/verified:")
+if a_verifier:
+    st.info("  \n".join(a_verifier) + "  \nCes codes sont retrouvés à un format près (tiret, espace, zéro…) : ils "
+            "comptent comme **trouvés** et restent dans le fichier propre. Vérifiez-les : onglet « À vérifier » de "
+            "l'export des anomalies.", title="Trouvés à un format près : à vérifier", icon=":material/fact_check:")
 
+n_anomalies = sum(len(res.comparaisons[v.nom].anomalies) for v in presence)
 with st.container(horizontal=True):
     st.download_button(
         "Télécharger le rapport de conformité (Excel)", lambda: cas.exporter(res),
-        f"Controle_OCEAN_RA_FT_{date.today():%Y-%m-%d}.xlsx", mime=XLSX, type="primary",
+        f"Controle_OCEAN_{suffixe.replace(' ', '_')}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX, type="primary",
         icon=":material/download:", on_click="ignore", key="conf_export",
         help="Onglet Synthèse (avec les fichiers et colonnes comparés) et un onglet par vérification choisie, "
              "listant chaque anomalie avec les numéros de ligne Excel.")
+    st.download_button(
+        f"Exporter les {fmt(n_anomalies)} anomalies (Excel)", lambda: cas.exporter_anomalies(res),
+        f"Anomalies_OCEAN_{suffixe.replace(' ', '_')}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
+        icon=":material/report:", on_click="ignore", key="conf_export_anomalies",
+        help="Résumé par vérification et par type, puis un onglet par type : À vérifier (trouvés à un format près), "
+             "Absents, Doublons, Vides ou suspects, Seulement dans le référentiel"
+             + (", et les écarts du nombre d'unités RA" if res.ecarts_unites is not None else "") + ".")
     if res.absents is not None and len(res.absents):
         refs = cas.refs_planteurs(res)
         st.download_button(
@@ -96,35 +130,47 @@ with st.container(horizontal=True):
             lambda: cas.exporter_absents(res),
             f"Planteurs_absents_{'_'.join(refs)}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
             icon=":material/person_off:", on_click="ignore", key="conf_export_absents",
-            help=f"Planteurs d'OCEAN « Per farmer » absents à la fois du {' et du '.join(refs)} : colonnes "
+            help=f"Planteurs d'OCEAN « Per farmer » absents {'à la fois ' if len(refs) > 1 else ''}du {' et du '.join(refs)} : colonnes "
                  "d'origine, ligne Excel et nombre de plantations dans OCEAN.")
 
-# ------------------------------------------------------------------ nouveau registre OCEAN
-if res.retraits is not None and len(res.retraits):
+# ------------------------------------------------------------------ fichier propre
+if res.retraits is not None:
     nom_ocean, data_ocean = next((n, d) for s, n, d in fichiers if s == "OCEAN")
-    motifs = res.retraits["Motif du retrait"].value_counts()
+    nom_propre = f"{Path(nom_ocean).stem} - propre {suffixe}.xlsx"
+    pl_retirees = res.plantations_detail if res.plantations_detail is not None else None
     with st.container(key="carte-conf-registre"):
-        hb.entete_carte("Nouveau registre OCEAN",
-                        f"{fmt(len(res.retraits))} planteurs retirés ("
-                        + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs.items())
-                        + ") · chaque planteur gardé a au moins une plantation · le fichier d'origine n'est pas modifié")
-        with st.expander("Planteurs retirés", icon=":material/playlist_remove:"):
-            st.caption(f"{fmt(len(res.plantations_retirees))} plantation(s) retirée(s) avec eux.")
-            st.dataframe(res.retraits, hide_index=True, alt="Planteurs retirés du nouveau registre OCEAN")
+        if len(res.retraits) or len(res.plantations_retirees):
+            motifs = res.retraits["Motif du retrait"].value_counts()
+            motifs_pl = pl_retirees["Motif du retrait"].value_counts() if pl_retirees is not None else {}
+            detail = (f"{fmt(len(res.retraits))} planteur(s) retiré(s)"
+                      + (" (" + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs.items()) + ")" if len(motifs) else "")
+                      + f" · {fmt(len(res.plantations_retirees))} plantation(s) retirée(s)"
+                      + (" (" + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs_pl.items()) + ")" if len(motifs_pl) else ""))
+        else:
+            detail = "Rien à retirer : tout le registre contrôlé est dans le référentiel"
+        hb.entete_carte(f"Fichier propre (registre OCEAN dans le {' et/ou le '.join(referentiels)})",
+                        detail + " · les codes trouvés à un format près sont gardés · chaque planteur gardé a au "
+                                 "moins une plantation · le fichier d'origine n'est pas modifié")
+        if len(res.retraits):
+            with st.expander(f"Planteurs retirés ({fmt(len(res.retraits))})", icon=":material/playlist_remove:"):
+                st.dataframe(res.retraits, hide_index=True, alt="Planteurs retirés du fichier propre")
+        if pl_retirees is not None and len(pl_retirees):
+            with st.expander(f"Plantations retirées ({fmt(len(pl_retirees))})", icon=":material/playlist_remove:"):
+                st.dataframe(pl_retirees, hide_index=True, alt="Plantations retirées du fichier propre")
 
         with st.container(horizontal=True):
             st.download_button(
-                "Exporter le nouveau registre OCEAN (Excel)", lambda: cas.nouveau_registre(res, data_ocean),
-                f"{Path(nom_ocean).stem} - sans absents RA FT.xlsx", mime=XLSX, type="primary",
-                icon=":material/playlist_remove:", on_click="ignore", key="conf_export_registre",
-                help="Copie du registre OCEAN sans les planteurs retirés. Seul l'onglet des planteurs est réécrit ; "
-                     "formules, filtre et mises en forme sont recalés.")
+                "Télécharger le fichier propre (Excel)", lambda: cas.nouveau_registre(res, data_ocean),
+                nom_propre, mime=XLSX, type="primary",
+                icon=":material/cleaning_services:", on_click="ignore", key="conf_export_registre",
+                help="Copie du registre OCEAN qui ne garde que les planteurs et plantations présents dans le "
+                     "référentiel (exactement ou à un format près). Seuls les onglets « Per farm » et « Per farmer » "
+                     "sont réécrits ; formules, filtre et mises en forme sont recalés.")
             if st.button("Compléter ce registre selon la référence", icon=":material/playlist_add:",
                          key="conf_vers_completion",
-                         help="Ouvre la page « Compléter le registre » avec ce nouveau registre déjà chargé."):
+                         help="Ouvre la page « Compléter le registre » avec le fichier propre déjà chargé."):
                 # passé à la page de complétion comme un fichier importé
-                st.session_state["compl_registre_source"] = (f"{Path(nom_ocean).stem} - sans absents RA FT.xlsx",
-                                                             cas.nouveau_registre(res, data_ocean))
+                st.session_state["compl_registre_source"] = (nom_propre, cas.nouveau_registre(res, data_ocean))
                 st.session_state["_compl_registre_importe"] = True
                 st.switch_page("traca/presentation/streamlit/pages/completion.py")
 
@@ -133,7 +179,8 @@ with st.container(horizontal=True):
     for v in presence:
         s = res.comparaisons[v.nom].synthese
         st.metric(v.libelle, f"{s['Taux de conformité']:.1%}", border=True,
-                  help=f"{fmt(s['Trouvés'])} code(s) OCEAN trouvé(s) sur {fmt(s['Codes OCEAN distincts'])} · "
+                  help=f"{fmt(s['Trouvés'])} code(s) OCEAN trouvé(s) sur {fmt(s['Codes OCEAN distincts'])}, dont "
+                       f"{fmt(s['Trouvés à un format près'])} à un format près (à vérifier) · "
                        f"{fmt(s['Absents du référentiel'])} absent(s) · "
                        f"{fmt(s['Seulement dans le référentiel'])} seulement dans le référentiel")
     if res.ecarts_unites is not None:
@@ -142,8 +189,8 @@ with st.container(horizontal=True):
 
 if not res.synthese.empty:
     with st.container(key="carte-conf-synthese"):
-        hb.entete_carte("Synthèse", "Une ligne par vérification · taux = codes trouvés exactement ÷ codes OCEAN "
-                                    "distincts")
+        hb.entete_carte("Synthèse", "Une ligne par vérification · taux = codes trouvés (exactement ou à un format "
+                                    "près, ceux-ci à vérifier) ÷ codes OCEAN distincts")
         st.dataframe(
             res.synthese.set_index("Vérification"), alt="Synthèse des vérifications de conformité",
             column_config={"Taux de conformité": st.column_config.ProgressColumn(

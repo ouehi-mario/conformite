@@ -15,11 +15,11 @@ class SuiviOceanTrace(unittest.TestCase):
     def test_chargement_et_suivi(self):
         reg, liv = sources.charger_oceantrace(OCEANTRACE[0].read_bytes())
         liv = sources.rapprocher(reg, liv)
-        res, excel = suivi.calculer_suivi(reg, liv, "max", 0.7, False)
+        controle = suivi.controler_livreurs(reg, liv)
         self.assertGreater(len(reg), 0)
         self.assertGreater(len(liv), 0)
-        self.assertEqual(len(res["planteurs"]), res["planteurs"]["Code planteur"].nunique())
-        self.assertTrue(excel[:2] == b"PK")  # fichier .xlsx (zip)
+        self.assertEqual(len(controle), controle["Farmer_ID"].nunique())
+        self.assertTrue(suivi.exporter_controle_registre(controle)[:2] == b"PK")  # fichier .xlsx (zip)
 
 
 @unittest.skipUnless(REGISTRES, "aucun registre FT_RA à remplir dans le dossier du projet")

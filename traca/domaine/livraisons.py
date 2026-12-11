@@ -2,13 +2,58 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import re
 from collections import defaultdict
 
 import pandas as pd
 
-from traca.domaine.codes import _code_planteur_de_plantation, _texte, cle_code, clean_code
+from traca.domaine.codes import (_code_planteur_de_plantation, _texte, cle_code, clean_code,
+                                 plantation_incoherente)
 from traca.domaine.colonnes import LIV_COLS, _rename
 from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE, SANS_REGISTRE
+
+
+_ISO = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}")
+_EXCEL_ORIGINE = pd.Timestamp("1899-12-30")
+
+
+def _date(v):
+    """Date d'une cellule : date Excel, numéro de série Excel (46273), texte jj/mm/aaaa ou aaaa-mm-jj."""
+    if v is None or (not isinstance(v, str) and pd.isna(v)):
+        return pd.NaT
+    if isinstance(v, (pd.Timestamp, dt.datetime, dt.date)):
+        return pd.Timestamp(v)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return _EXCEL_ORIGINE + pd.Timedelta(days=float(v)) if 1 <= v < 2_958_466 else pd.NaT
+    s = str(v).strip()
+    if not s:
+        return pd.NaT
+    try:
+        return pd.Timestamp(pd.to_datetime(s, dayfirst=not _ISO.match(s)))
+    except (ValueError, OverflowError):
+        return pd.NaT
+
+
+def dates(s: pd.Series) -> pd.Series:
+    return pd.to_datetime(s.map(_date), errors="coerce")
+
+
+def _nombre(v):
+    """Nombre d'une cellule ; le texte « 1 234,5 » (espaces, virgule décimale) est accepté."""
+    if v is None or (not isinstance(v, str) and pd.isna(v)):
+        return float("nan")
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    s = re.sub(r"[\s\u00a0\u202f]", "", str(v)).replace(",", ".")
+    try:
+        return float(s) if s else float("nan")
+    except ValueError:
+        return float("nan")
+
+
+def nombres(s: pd.Series) -> pd.Series:
+    return s.map(_nombre).astype(float)
 
 
 def prepare_livraison(df: pd.DataFrame) -> pd.DataFrame:
@@ -26,20 +71,23 @@ def prepare_livraison(df: pd.DataFrame) -> pd.DataFrame:
     liv.loc[liv["code_deduit"], "farmer_id"] = liv.loc[liv["code_deduit"], "farm_id"].map(
         _code_planteur_de_plantation)
     sans = liv[liv["farmer_id"] == ""]
-    poids_sans = pd.to_numeric(sans["poids"], errors="coerce").fillna(0)
+    poids_sans = nombres(sans["poids"]).fillna(0)
     sans = sans[poids_sans > 0]
     sans_code = [{"Fichier": _texte(r["fichier"]), "Lot": _texte(r["lot"]),
-                  "Date": pd.to_datetime(r["date"], errors="coerce"),
+                  "Date": _date(r["date"]),
                   "Coopérative": _texte(r["coop"]), "Poids (kg)": float(p)}
                  for (_, r), p in zip(sans.iterrows(), poids_sans[poids_sans > 0])]
     liv = liv[liv["farmer_id"] != ""].copy()
     liv["code_rapproche"] = ""  # rempli par rapprocher_codes : code livré d'origine, si corrigé
-    liv["poids"] = pd.to_numeric(liv["poids"], errors="coerce").fillna(0)
-    liv["sacs"] = pd.to_numeric(liv["sacs"], errors="coerce")
-    calc = pd.to_numeric(liv["sacs_calcule"], errors="coerce")
+    poids = nombres(liv["poids"])
+    illisibles = poids.isna() & liv["poids"].map(_texte).ne("")
+    liv["poids_illisible"] = liv["poids"].map(_texte).where(illisibles, "")
+    liv["poids"] = poids.fillna(0)
+    liv["sacs"] = nombres(liv["sacs"])
+    calc = nombres(liv["sacs_calcule"])
     liv["sacs"] = liv["sacs"].where(liv["sacs"] > 0, calc)  # « Nb Sacs » vide ou 0 -> nombre calculé
-    liv["date"] = pd.to_datetime(liv["date"], errors="coerce")
-    liv["lot"] = liv["lot"].astype("string").str.strip()
+    liv["date"] = dates(liv["date"])
+    liv["lot"] = liv["lot"].map(_texte).replace("", pd.NA).astype("string")
     liv["coop_brute"] = liv["coop"].astype("string").str.strip()
     liv["exportateur_brut"] = liv["exportateur"].astype("string").str.strip()
     liv = liv.reset_index(drop=True)
@@ -105,18 +153,21 @@ def lignes_avec_controles(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     if en_registre:  # contrôle possible seulement si un registre est chargé
         hors = ~df["Farmer_ID"].isin(en_registre)
         controles[hors] += "Hors registre, "
-    incoh = (df["Farm_ID"] != "") & ~pd.Series(
-        [f.startswith(p + "-") for f, p in zip(df["Farm_ID"], df["Farmer_ID"])], index=df.index)
+    incoh = pd.Series([plantation_incoherente(f, p) for f, p in zip(df["Farm_ID"], df["Farmer_ID"])],
+                      index=df.index, dtype=bool)
     controles[incoh] += "Farm_ID ≠ planteur, "
     dup = df.duplicated(subset=["Lot", "Date of purchase from cooperative", "Farmer_ID", "Farm_ID",
                                 "Net Weight (KG)"], keep=False)
     controles[dup] += "Doublon exact, "
     controles[df["Net Weight (KG)"] <= 0] += "Poids nul, "
+    if "poids_illisible" in liv:
+        ill = (liv["poids_illisible"] != "").to_numpy()
+        controles[ill] += "Poids illisible « " + liv.loc[ill, "poids_illisible"].to_numpy() + " », "
     if "code_deduit" in liv:
         controles[liv["code_deduit"].to_numpy()] += "Farmer_ID vide (déduit du Farm_ID), "
     if "code_rapproche" in liv:
         corr = (liv["code_rapproche"] != "").to_numpy()
-        controles[corr] += ("Code corrigé : « " + liv.loc[corr, "farmer_id_brut"].to_numpy()
+        controles[corr] += ("Code corrigé : « " + liv.loc[corr, "code_rapproche"].to_numpy()
                             + " » → registre, ")
     df["Contrôle"] = controles.str.rstrip(", ")
     return df
