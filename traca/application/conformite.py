@@ -47,6 +47,7 @@ class Verification:
     ocean: Colonne
     ref: Colonne
     nombres: bool = False  # True : nombre de plantations par planteur (et non présence des codes)
+    ref_parent: Colonne | None = None  # plantations : colonne planteur du référentiel (règle P1 = P)
 
     @property
     def referentiel(self) -> str:
@@ -66,8 +67,10 @@ VERIFICATIONS = [
                  OC_PLANTEURS, Colonne("RA", RA_EXPLOITATION, 2, "1. Identifiant interne unique")),
     Verification("RA-Plantations", "RA · plantations",
                  "RA-B : Code Plantation (OCEAN « Per farm ») présent dans « 2. Identifiant d'unité agricole » "
-                 "(RA, onglet 3). Aucun doublon autorisé.",
-                 OC_PLANTATIONS, Colonne("RA", RA_UNITE, 2, "2. Identifiant d'unite agricole")),
+                 "(RA, onglet 3). Aucun doublon autorisé. « P1-X » = « P-X » si le planteur n'a qu'une "
+                 "plantation de chaque côté (à un format près).",
+                 OC_PLANTATIONS, Colonne("RA", RA_UNITE, 2, "2. Identifiant d'unite agricole"),
+                 ref_parent=Colonne("RA", RA_UNITE, 2, "1. Identifiant interne unique")),
     Verification("RA-Nb unités par planteur", "RA · toutes les unités agricoles",
                  "RA-B « toutes les unités » : nombre de plantations par planteur dans OCEAN (« Per farm », "
                  "Code Producteur) contre nombre d'unités dans le RA (onglet 3, colonne 1). Seuls les écarts "
@@ -80,7 +83,8 @@ VERIFICATIONS = [
     Verification("FT-Plantations", "FT · plantations",
                  "FT-B : Code Plantation (OCEAN « Per farm ») présent dans « CODE PLANTATION » (FT, onglet "
                  "Plantations).",
-                 OC_PLANTATIONS, Colonne("FT", "Plantations", 1, "CODE PLANTATION")),
+                 OC_PLANTATIONS, Colonne("FT", "Plantations", 1, "CODE PLANTATION"),
+                 ref_parent=Colonne("FT", "Plantations", 1, "CODE PRODUCTEUR")),
 ]
 PAR_NOM = {v.nom: v for v in VERIFICATIONS}
 
@@ -144,7 +148,10 @@ def controler(sources: dict[str, bytes | Path] | None = None, noms: dict[str, st
         if v.nombres:
             res.ecarts_unites = comparer_nombres(lire(v.ocean), lire(v.ref))
             continue
-        comp = comparer(lire(v.ocean), lire(v.ref))
+        if v.ref_parent is not None:
+            comp = comparer(lire(v.ocean), lire(v.ref), lire(OC_PLANTATIONS_PARENT), lire(v.ref_parent))
+        else:
+            comp = comparer(lire(v.ocean), lire(v.ref))
         res.comparaisons[v.nom] = comp
         lignes.append({"Vérification": v.nom, **comp.synthese})
     res.synthese = pd.DataFrame(lignes)

@@ -53,6 +53,14 @@ def cle_format(v) -> str:
     return "|".join(str(int(b)) if b.isdigit() else b for b in blocs)
 
 
+def cle_plantation_unique(v) -> str:
+    """Clé à un format près où « P1 » vaut « P » : « P1-UPAS-BI-003 » et « P-UPAS-BI-003 » → « P|UPAS|BI|3 ».
+    À n'utiliser que pour un planteur qui a une seule plantation de chaque côté (règle validée)."""
+    blocs = cle_format(v).split("|")
+    garde = [b for i, b in enumerate(blocs) if not (b == "1" and i > 0 and blocs[i - 1] == "P")]
+    return "|".join(garde)
+
+
 def forme(v) -> str:
     """Modèle d'écriture : lettres → A, chiffres → 9 (« ECA0001-1 » → « A9999-9 »)."""
     s = _texte(v).strip()
@@ -100,8 +108,28 @@ COLONNES_ANOMALIES = ["Type d'anomalie", "Côté", "Code", "Lignes OCEAN", "Code
                       "Lignes référentiel", "Détail"]
 
 
-def comparer(ocean: pd.Series, ref: pd.Series) -> Comparaison:
-    """Chaque code OCEAN est-il dans le référentiel ? (et l'inverse, doublons, valeurs suspectes)."""
+D_FORMAT = "Compté comme trouvé ; à vérifier : même code écrit différemment"
+D_P1 = ("Compté comme trouvé ; à vérifier : « P1 » d'un côté, « P » de l'autre, pour un planteur qui n'a "
+        "qu'une plantation de chaque côté")
+
+
+def _uniques(codes: pd.Series, parents: pd.Series) -> dict[tuple[str, str], str]:
+    """{(planteur, clé P1 = P): code} pour les planteurs qui n'ont qu'une plantation (codes distincts)."""
+    par_parent: dict[str, set[str]] = {}
+    for ligne, v in codes.items():
+        k, p = cle_exacte(v), cle_format(parents.get(ligne))
+        if k and p:
+            par_parent.setdefault(p, set()).add(k)
+    return {(p, cle_plantation_unique(next(iter(ks)))): next(iter(ks))
+            for p, ks in par_parent.items() if len(ks) == 1}
+
+
+def comparer(ocean: pd.Series, ref: pd.Series, ocean_parents: pd.Series | None = None,
+             ref_parents: pd.Series | None = None) -> Comparaison:
+    """Chaque code OCEAN est-il dans le référentiel ? (et l'inverse, doublons, valeurs suspectes).
+    Pour des plantations, ocean_parents / ref_parents (même index que les codes) donnent le planteur de
+    chaque ligne : « P1-X » et « P-X » sont alors rapprochés quand le planteur n'a qu'une plantation de
+    chaque côté (trouvé à un format près)."""
     def _groupes(s: pd.Series) -> dict[str, list]:
         g: dict[str, list] = {}
         for ligne, v in s.items():
@@ -114,15 +142,21 @@ def comparer(ocean: pd.Series, ref: pd.Series) -> Comparaison:
     ref_par_format: dict[str, list[str]] = {}
     for k in g_ref:
         ref_par_format.setdefault(cle_format(k), []).append(k)
+    par_parent = ocean_parents is not None and ref_parents is not None
+    oc_uniques = {v: cle for cle, v in _uniques(ocean, ocean_parents).items()} if par_parent else {}
+    ref_uniques = _uniques(ref, ref_parents) if par_parent else {}
 
     lignes_statut, anomalies = [], []
     trouves_ref = set()
     for k, lignes in g_oc.items():
         brut = _texte(ocean.loc[lignes[0]])
+        detail = D_FORMAT
         if k in g_ref:
             statut, k_ref = TROUVE, k
         elif cle_format(k) in ref_par_format:
             statut, k_ref = FORMAT_DIFFERENT, ref_par_format[cle_format(k)][0]
+        elif k in oc_uniques and oc_uniques[k] in ref_uniques:
+            statut, k_ref, detail = FORMAT_DIFFERENT, ref_uniques[oc_uniques[k]], D_P1
         else:
             statut, k_ref = ABSENT, None
         if k_ref:
@@ -134,8 +168,7 @@ def comparer(ocean: pd.Series, ref: pd.Series) -> Comparaison:
         if statut == ABSENT:
             anomalies.append([A_ABSENT, OCEAN, brut, _lignes(lignes), "", "", ""])
         elif statut == FORMAT_DIFFERENT:
-            anomalies.append([A_FORMAT, OCEAN, brut, _lignes(lignes), brut_ref, lignes_ref,
-                              "Compté comme trouvé ; à vérifier : même code écrit différemment"])
+            anomalies.append([A_FORMAT, OCEAN, brut, _lignes(lignes), brut_ref, lignes_ref, detail])
 
     # Codes OCEAN trouvés à un format près : leur code référentiel n'est pas « seulement dans le référentiel ».
     ref_seuls = [k for k in g_ref if k not in trouves_ref]

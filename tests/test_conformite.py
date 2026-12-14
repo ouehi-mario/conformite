@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
+from traca.domaine.conformite import (D_P1, A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
                                       FORMAT_DIFFERENT, TROUVE, cle_exacte, cle_format, comparer,
                                       codes_absents, comparer_nombres, planteurs_absents)
 from traca.infrastructure.excel.conformite import trouver_colonne, trouver_onglet
@@ -26,6 +26,30 @@ class TestAccents(unittest.TestCase):
         c = comparer(_s(["SOL-TAI-0002-P1"]), _s(["SOL-TAÏ-0002 P1"]))
         self.assertEqual(c.statuts["Statut"].tolist(), [FORMAT_DIFFERENT])   # trouvé, à vérifier
         self.assertAlmostEqual(c.synthese["Taux de conformité"], 1.0)
+
+
+class TestPlantationUnique(unittest.TestCase):
+    def test_p1_egal_p_si_une_seule_plantation(self):
+        ocean = _s(["P1-UPAS-BI-003", "P1-UPAS-BI-004", "P2-UPAS-BI-004", "P1-UPAS-BI-005"])
+        oc_par = _s(["UPAS-BI-003", "UPAS-BI-004", "UPAS-BI-004", "UPAS-BI-005"])
+        ref = _s(["P-UPAS-BI-003", "P-UPAS-BI-004", "P1-UPAS-BI-005", "P2-UPAS-BI-005"])
+        ref_par = _s(["UPAS-BI-003", "UPAS-BI-004", "UPAS-BI-005", "UPAS-BI-005"])
+        c = comparer(ocean, ref, oc_par, ref_par)
+        st = dict(zip(c.statuts["Code OCEAN"], c.statuts["Statut"]))
+        # 003 : une plantation de chaque côté → rapproché ; 004 : deux plantations OCEAN → absentes
+        self.assertEqual(st, {"P1-UPAS-BI-003": FORMAT_DIFFERENT, "P1-UPAS-BI-004": ABSENT,
+                              "P2-UPAS-BI-004": ABSENT, "P1-UPAS-BI-005": TROUVE})
+        a = c.anomalies[c.anomalies["Type d'anomalie"] == A_FORMAT]
+        self.assertEqual(a["Détail"].tolist(), [D_P1])
+        self.assertNotIn("P-UPAS-BI-003", c.anomalies.loc[c.anomalies["Type d'anomalie"] == A_REF_SEUL, "Code"].tolist())
+
+    def test_sans_planteurs_pas_de_rapprochement(self):
+        c = comparer(_s(["P1-UPAS-BI-003"]), _s(["P-UPAS-BI-003"]))
+        self.assertEqual(c.statuts["Statut"].tolist(), [ABSENT])
+
+    def test_autre_planteur_pas_rapproche(self):
+        c = comparer(_s(["P1-X-1"]), _s(["P-X-1"]), _s(["A"]), _s(["B"]))
+        self.assertEqual(c.statuts["Statut"].tolist(), [ABSENT])
 
 
 class TestComparer(unittest.TestCase):
