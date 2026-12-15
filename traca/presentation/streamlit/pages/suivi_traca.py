@@ -11,7 +11,7 @@ from traca.domaine.codes import clean_code
 from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
 from traca.presentation.streamlit.format import fmt
 from traca.presentation.streamlit import ui
-from traca.presentation.streamlit.source import choisir_source
+from traca.presentation.streamlit.source import Accueil, choisir_source
 COL_RE = re.compile(r"^Ch\.(\d+) · (.+) · (NBRE SACS|N° BA)$")
 
 
@@ -54,7 +54,10 @@ def on_edit():
 # ------------------------------------------------------------------ données
 ui.intro("Reproduction de la feuille « SUIVI TRACA 25-26 » : une ligne par planteur, un bloc par chargement (date, poids, sacs, N° BA). Les sacs et les N° BA se saisissent directement dans le tableau.")
 
-src = choisir_source()
+src = choisir_source(accueil=Accueil("SUIVI TRACA", [
+    "la feuille « SUIVI TRACA » : une ligne par planteur, un bloc par chargement (date, poids, sacs, N° BA) ;",
+    "le pourcentage livré par rapport à l'estimation, avec l'alerte de dépassement à 70 % ;",
+    "la saisie des sacs et des N° BA, et l'export Excel à la même mise en page."]))
 lots_feuille, notes, saisies_classeur, titre = lire_layout(src.classeur)
 if src.classeur is None:  # fichiers sources : pas de titre de coopérative connu
     titre = "SUIVI LIVRAISON (RA) 26-27"

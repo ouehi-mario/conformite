@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from traca.application import sources
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import noms_courts
 
 
@@ -274,7 +275,48 @@ def _alertes_codes(liv: pd.DataFrame, sans_code: list[dict]) -> None:
                 hide_index=True, column_config={"Poids (kg)": st.column_config.NumberColumn(format="%.0f")})
 
 
-def choisir_source(registre_requis: bool = True, livraisons_requises: bool = True) -> Source:
+# Exemple (fictif) d'un fichier de livraison au format OCEAN, montré sur l'écran d'accueil.
+EXEMPLE_LIVRAISON = pd.DataFrame({
+    "Export lot N°/Connaissement": ["LOT-001", "LOT-001", "LOT-002"],
+    "Date of purchase from cooperative": ["08/09/2026", "08/09/2026", "15/09/2026"],
+    "Farmer_ID": ["COOP-0001", "COOP-0002", "COOP-0001"],
+    "Farm_ID": ["COOP-0001-P1", "COOP-0002-P1", "COOP-0001-P2"],
+    "Net Weight (KG)": [640, 320, 512],
+    "Nb Sacs": [10, 5, 8],
+    "Exporter": ["EXPORTATEUR A", "EXPORTATEUR A", "EXPORTATEUR B"],
+})
+
+
+@dataclass
+class Accueil:
+    """Écran d'accueil d'une page tant que ses fichiers ne sont pas chargés."""
+    titre: str
+    montre: list[str]  # ce que la page affichera une fois les fichiers chargés
+
+
+def _ecran_accueil(accueil: Accueil, registre_requis: bool, livraisons_requises: bool) -> None:
+    """Ce que la page va montrer, les fichiers à charger et un exemple de fichier de livraison."""
+    with ui.carte("accueil", accueil.titre, "Chargez vos fichiers dans « Source des données » ci-dessous "
+                                            "pour commencer"):
+        gauche, droite = st.columns([2, 3], gap="large")
+        with gauche:
+            st.markdown("**Cette page vous montrera :**\n" + "\n".join(f"- {m}" for m in accueil.montre))
+            etapes = [("Registre OCEAN" + ("" if registre_requis else " (facultatif)"),
+                       "onglet « Per farmer » (ou le registre déjà chargé sur la page Conformité)."),
+                      ("Fichiers de livraison" + ("" if livraisons_requises else " (facultatif)"),
+                       "un fichier par lot ou un fichier compilé, ou le dossier qui les contient.")]
+            st.markdown("**À charger :**\n" + "\n".join(f"{i}. **{t}** : {d}" for i, (t, d) in enumerate(etapes, 1)))
+        with droite:
+            st.markdown("**Exemple de fichier de livraison attendu**")
+            st.dataframe(EXEMPLE_LIVRAISON, hide_index=True, alt="Exemple fictif de fichier de livraison",
+                         column_config={"Net Weight (KG)": st.column_config.NumberColumn(format="%d")})
+            st.caption("Format OCEAN (tableau « Tableau1 ») ou fiche livraison en français : Code Planteur, Code "
+                       "Plantation, Poids Net (kg), N° du lot, Date de livraison. Toutes les feuilles du classeur "
+                       "sont lues ; l'en-tête peut être dans les 10 premières lignes. Données ci-dessus fictives.")
+
+
+def choisir_source(registre_requis: bool = True, livraisons_requises: bool = True,
+                   accueil: Accueil | None = None) -> Source:
     """Bloc « Source des données » commun à toutes les pages + résumé des données utilisées.
 
     Les fichiers chargés sur une page (registre, feuille choisie, livraisons) sont gardés en session :
@@ -287,6 +329,8 @@ def choisir_source(registre_requis: bool = True, livraisons_requises: bool = Tru
         a_registre = bool(ss.get("src_reg_import")) or any(ss.get(k) for k in REGISTRES_PARTAGES)
         incomplet = ((registre_requis and not a_registre) or (livraisons_requises and not a_livraisons))
     titre = "Source des données" + (f" · {deja}" if deja and not incomplet else "")
+    if incomplet and accueil is not None:
+        _ecran_accueil(accueil, registre_requis, livraisons_requises)
     try:
         with st.expander(titre, expanded=(not deja) or incomplet, icon=":material/folder_open:"):
             src = _bloc_source(registre_requis, livraisons_requises)

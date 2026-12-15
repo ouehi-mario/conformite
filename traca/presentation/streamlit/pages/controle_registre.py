@@ -8,7 +8,7 @@ from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.format import fmt
 from traca.presentation.streamlit import ui
-from traca.presentation.streamlit.source import choisir_source
+from traca.presentation.streamlit.source import Accueil, choisir_source
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 SUGG = "Code registre suggéré"
@@ -26,7 +26,10 @@ def non_livreurs(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
 
 ui.intro("Les producteurs qui ont livré sont-ils dans le registre ? Livreurs hors registre avec le code du registre suggéré, détail de leurs livraisons, planteurs sans livraison et bilan par lot.")
 
-src = choisir_source(registre_requis=True, livraisons_requises=True)
+src = choisir_source(registre_requis=True, livraisons_requises=True, accueil=Accueil("Contrôle registre", [
+    "les producteurs qui ont livré sans être dans le registre, avec le code du registre suggéré ;",
+    "le détail des livraisons de chaque producteur ;",
+    "les planteurs du registre qui n'ont pas livré, et le bilan hors registre par lot."]))
 reg, liv = src.reg, src.liv
 
 # ------------------------------------------------------------------ période contrôlée (lots)

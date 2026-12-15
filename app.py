@@ -52,9 +52,18 @@ st.html("""
 </style>
 """)
 
-# Menu dans l'ordre du traitement : référentiels -> registre (contrôle, complétion) -> livraisons.
+# Menu : accueil, puis dans l'ordre du traitement : référentiels -> registre (contrôle, complétion) -> livraisons.
 page = st.navigation(
     {
+        "": [
+            st.Page(
+                "traca/presentation/streamlit/pages/accueil.py",
+                title="Accueil",
+                default=True,
+                icon=":material/home:",
+                help="À quoi sert l'application, fichiers déjà chargés et parcours en trois étapes.",
+            ),
+        ],
         "1. Référentiels RA / FT": [
             st.Page(
                 "traca/presentation/streamlit/pages/gmr.py",
@@ -74,7 +83,6 @@ page = st.navigation(
             st.Page(
                 "traca/presentation/streamlit/pages/conformite.py",
                 title="Conformité RA / FT",
-                default=True,
                 icon=":material/fact_check:",
                 help="Les codes planteurs et plantations du registre OCEAN sont-ils dans les référentiels "
                      "Rainforest Alliance et Fairtrade ? Absents, doublons, codes suspects, nombre d'unités.",
@@ -121,5 +129,6 @@ page = st.navigation(
     position="sidebar",  # menu vertical à gauche, comme le modèle
 )
 
-st.title(page.title, icon=page.icon)
+if page.title != "Accueil":  # la page d'accueil affiche son propre titre
+    st.title(page.title, icon=page.icon)
 page.run()

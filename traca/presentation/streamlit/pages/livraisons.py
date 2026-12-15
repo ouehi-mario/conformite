@@ -8,7 +8,7 @@ from traca.application import suivi as cas
 from traca.domaine.controle_registre import HORS_REGISTRE
 from traca.presentation.streamlit.format import fmt
 from traca.presentation.streamlit import ui
-from traca.presentation.streamlit.source import choisir_source
+from traca.presentation.streamlit.source import Accueil, choisir_source
 
 
 @st.cache_data(show_spinner="Préparation des livraisons…", max_entries=10)
@@ -19,7 +19,10 @@ def preparer(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
 
 ui.intro("Lignes des fichiers de livraison (tableau OCEAN) : filtres par lot, exportateur et période, contrôles ligne par ligne et synthèses par lot, par jour ou par fichier.")
 
-src = choisir_source(registre_requis=False)
+src = choisir_source(registre_requis=False, accueil=Accueil("Livraisons", [
+    "toutes les lignes de livraison, avec des filtres par lot, exportateur, période et planteur ;",
+    "les contrôles ligne par ligne : hors registre, Farm_ID incohérent, doublons, poids nul ou illisible ;",
+    "les synthèses par lot, par jour et par fichier, à télécharger en Excel."]))
 df = preparer(src.reg, src.liv)
 registre_charge = len(src.reg) > 0
 
