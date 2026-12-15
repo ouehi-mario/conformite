@@ -12,6 +12,7 @@ from traca.application import conformite as cas
 from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
                                       FORMAT_DIFFERENT, TROUVE)
 from traca.presentation.streamlit import habillage as hb
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier, pour_affichage
 from traca.presentation.streamlit.format import fmt
 
@@ -89,8 +90,7 @@ with st.container(horizontal=True):
     for v in presence:
         s = res.comparaisons[v.nom].synthese
         absents = s["Absents du référentiel"]
-        couleur = "green" if not absents else ("orange" if absents / max(s["Codes OCEAN distincts"], 1) < 0.01
-                                               else "red")
+        couleur = ui.couleur_taux(1 - absents / max(s["Codes OCEAN distincts"], 1))
         st.metric(v.libelle, f"{s['Taux de conformité']:.1%}", border=True,
                   delta="aucun absent" if not absents else f"{fmt(absents)} absent(s)",
                   delta_color=couleur, delta_arrow="off",
@@ -142,7 +142,8 @@ if not res.synthese.empty:
             res.synthese.set_index("Vérification"), alt="Synthèse des vérifications de conformité",
             column_order=None if toutes else [c for c in PRINCIPALES if c in res.synthese.columns],
             column_config={"Taux de conformité": st.column_config.ProgressColumn(
-                "Taux de conformité", format="percent", min_value=0.0, max_value=1.0)})
+                "Taux de conformité", format="percent", min_value=0.0, max_value=1.0,
+                color=ui.couleur_taux(res.synthese["Taux de conformité"].min()))})
 
 # ------------------------------------------------------------------ détail
 with st.container(key="carte-conf-detail"):

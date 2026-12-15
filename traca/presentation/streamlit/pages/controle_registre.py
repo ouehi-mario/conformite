@@ -196,7 +196,7 @@ with st.container(key="carte-sans-livraison"):
 with st.container(key="carte-lots"):
     hb.entete_carte("Hors registre par lot d'export", "Poids livré par des producteurs absents du registre")
     if par_lot["Poids hors registre (kg)"].sum() > 0:
-        st.bar_chart(par_lot, x="Lot", y="Poids hors registre (kg)", sort=False, color=hb.ORANGE,
+        st.bar_chart(par_lot, x="Lot", y="Poids hors registre (kg)", sort=False, color=ui.ROUGE,
                      y_label="Poids hors registre (kg)", alt="Poids livré hors registre par lot")
     st.dataframe(par_lot, hide_index=True, alt="Hors registre par lot", column_config={
         "Lot": st.column_config.TextColumn(),

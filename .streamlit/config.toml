@@ -17,6 +17,16 @@ baseFontSize = 14
 baseRadius = "6px"
 showWidgetBorder = true
 showSidebarBorder = true
+# Rose (primaryColor) : réservé aux boutons et aux commandes. Statuts : vert = conforme, orange = à vérifier,
+# rouge = anomalie grave. Ces couleurs servent aux alertes, aux indicateurs, aux barres et à la jauge
+# (mêmes valeurs dans traca/presentation/streamlit/ui.py : VERT, ORANGE, ROUGE).
+greenColor = "#2FA866"
+orangeColor = "#F08C2E"
+redColor = "#E5484D"
+yellowColor = "#F5A524"   # avertissements (st.warning) : proche de l orange « à vérifier »
+blueColor = "#45B8EE"
+violetColor = "#8E5BD8"
+grayColor = "#8A8FA8"
 chartCategoricalColors = ["#EC4B85", "#8E5BD8", "#FDA43A", "#45B8EE", "#3DD06C", "#F7704F", "#2F3A4D"]
 dataframeHeaderBackgroundColor = "#2F3A4D"
 dataframeHeaderTextColor = "#FFFFFF"

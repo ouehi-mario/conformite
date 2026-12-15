@@ -7,7 +7,8 @@ Règles de présentation de l'application :
   - chaque bloc de contenu est une carte blanche avec un titre et un sous-titre (carte) ;
   - les filtres sont alignés sur une ligne, terminée par « Réinitialiser » (bouton_reinitialiser) ;
   - un seul bouton principal (rose) par page : le livrable ; les autres exports sont secondaires ;
-  - unités en minuscules : kg, t, ha.
+  - unités en minuscules : kg, t, ha ;
+  - couleurs : rose pour les boutons et commandes ; vert, orange, rouge pour les statuts.
 """
 
 from __future__ import annotations
@@ -19,6 +20,15 @@ import streamlit as st
 
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.format import fmt
+
+# Couleurs de statut (identiques à greenColor / orangeColor / redColor de .streamlit/config.toml).
+# Le rose de la marque (primaryColor) est réservé aux boutons et aux commandes.
+VERT, ORANGE, ROUGE = "#2FA866", "#F08C2E", "#E5484D"
+
+
+def couleur_taux(taux_min: float) -> str:
+    """Statut d'un taux de conformité : vert à 100 %, orange à partir de 99 %, rouge en dessous."""
+    return "green" if taux_min >= 1 else ("orange" if taux_min >= 0.99 else "red")
 
 
 def intro(texte: str) -> None:

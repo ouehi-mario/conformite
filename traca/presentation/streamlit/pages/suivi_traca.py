@@ -57,7 +57,7 @@ ui.intro("Reproduction de la feuille « SUIVI TRACA 25-26 » : une ligne par pla
 src = choisir_source()
 lots_feuille, notes, saisies_classeur, titre = lire_layout(src.classeur)
 if src.classeur is None:  # fichiers sources : pas de titre de coopérative connu
-    titre = "SUIVI LIVRAISON (RA) 25-26"
+    titre = "SUIVI LIVRAISON (RA) 26-27"
 
 if "traca_saisies" not in st.session_state:
     st.session_state["traca_saisies"] = {**saisies_classeur, **cas_traca.charger_saisies()}
@@ -145,8 +145,8 @@ def jauge(taux: float) -> dict:
             "startAngle": 200, "endAngle": -20, "splitNumber": 5,
             "progress": {"show": True, "width": 14},
             "axisLine": {"lineStyle": {"width": 14, "color": [
-                [stt.SEUIL * 100 / maxi, "#3DD06C"], [1, "#F7704F"]]}},
-            "itemStyle": {"color": "#F7704F" if pct >= stt.SEUIL * 100 else "#EC4B85"},
+                [stt.SEUIL * 100 / maxi, "#D5F0E0"], [1, "#FBD5D6"]]}},  # zones : vert pâle / rouge pâle
+            "itemStyle": {"color": ui.ROUGE if pct >= stt.SEUIL * 100 else ui.VERT},
             "pointer": {"show": False}, "axisTick": {"show": False},
             "splitLine": {"length": 6, "lineStyle": {"width": 1, "color": "#9A9EB5"}},
             "axisLabel": {"distance": 18, "fontSize": 10, "color": "#9A9EB5", "formatter": "{value}%"},
@@ -247,7 +247,7 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
         "LIV TOTAL 2025-2026 (Kg)": st.column_config.NumberColumn(format="%.0f"),
         "RESTE A LIVRER (Kg)": st.column_config.NumberColumn(format="%.0f"),
         "% LIV": st.column_config.ProgressColumn(
-            "% LIV", format="percent", min_value=0.0, max_value=1.0,
+            "% LIV", format="percent", min_value=0.0, max_value=1.0, color="green",
             help=f"LIV TOTAL ÷ Estimation · « Dépassement » à partir de {stt.SEUIL:.0%} · la barre est pleine à "
                  "100 %, le pourcentage affiché peut dépasser 100 %."),
         "NBRE SACS TOTAL": st.column_config.NumberColumn(format="%d",
