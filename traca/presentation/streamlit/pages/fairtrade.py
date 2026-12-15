@@ -8,6 +8,7 @@ from pathlib import Path
 import streamlit as st
 
 from traca.application import fairtrade as cas
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import afficher_feuilles, choisir_fichier
 
 
@@ -20,6 +21,8 @@ def lire(data: bytes) -> dict:
 def extraire(data: bytes) -> bytes:
     return cas.extraire_feuilles(data)
 
+
+ui.intro("Registre Fairtrade : onglets « Producteurs » et « Plantations », affichés tels quels.")
 
 nom_fichier, data = choisir_fichier("fairtrade", "Fichier Fairtrade", "Registre Fairtrade (Producteurs, Plantations)",
                                     cas.fichiers_du_poste,

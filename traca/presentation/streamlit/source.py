@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 from traca.application import sources
+from traca.presentation.streamlit.feuilles import noms_courts
 
 
 class LectureImpossible(Exception):
@@ -131,7 +132,7 @@ def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
                 prec = ss.get("_src_local")
                 choix = st.selectbox("Ou choisir un classeur trouvé sur le poste", options,
                                      index=options.index(prec) if prec in options else 0,
-                                     format_func=lambda p: f"{Path(p).name}  ({Path(p).parent})",
+                                     format_func=noms_courts(options),
                                      key="src_local")
                 ss["_src_local"] = choix
                 nom, data = Path(choix).name, sources.lire_fichier(choix)

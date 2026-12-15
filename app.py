@@ -12,48 +12,42 @@ st.logo(str(Path(__file__).parent / "static" / "logo.svg"), size="large")
 # Style des cartes (blanches, en dégradé, frise) : voir habillage.py. Couleurs et police : .streamlit/config.toml.
 st.html(habillage.CSS)
 
-# Le chien animé (static/chien.png, servi grâce à enableStaticServing) est dessiné derrière le
-# contenu : il traverse l'écran en sautillant de droite à gauche, se retourne hors de l'écran et
-# revient (aller-retour de 40 s). Désactivé si le système demande moins d'animations.
+# Le chien (static/chien.png, servi grâce à enableStaticServing) reste dans le coin bas de la barre
+# latérale, petit et immobile (léger sautillement) : il ne passe plus sur le contenu. Masqué sur petit écran
+# et quand la barre latérale est repliée. Plus d'animation si le système demande moins de mouvements.
+#
+# Imports de fichiers : Streamlit n'affiche ces textes qu'en anglais (« Upload », « 200MB per file ») ;
+# ils sont remplacés ici par leur version française.
 st.html("""
 <style>
-.stApp {
-    isolation: isolate;  /* le chien (z-index -1) reste au-dessus du fond mais sous le contenu */
-}
-.stApp::before {
+[data-testid="stSidebar"][aria-expanded="true"]::after {
     content: "";
-    position: fixed;
-    left: 0;
-    bottom: 2vh;
-    height: min(38vh, 340px);
-    aspect-ratio: 498 / 752;  /* largeur ≈ 25vh */
+    position: absolute;
+    left: 1rem;
+    bottom: 0.75rem;
+    height: min(18vh, 150px);
+    aspect-ratio: 498 / 752;
     background: url("app/static/chien.png") center bottom / contain no-repeat;
-    opacity: 0.6;
-    z-index: -1;
+    opacity: 0.85;
     pointer-events: none;
     transform-origin: 50% 100%;
-    /* traversée (translate + scale pour se retourner) et sautillements (transform) se combinent */
-    animation:
-        chien-traverse 40s linear infinite,
-        chien-sautille 1.3s ease-in-out infinite;
-    filter: drop-shadow(0 1vh 0.8vh rgba(58, 63, 99, 0.25));
-}
-@keyframes chien-traverse {
-    0%    { translate: 100vw 0;  scale: 1 1; }    /* entre par la droite, regarde à gauche */
-    49%   { translate: -26vh 0;  scale: 1 1; }    /* sorti à gauche */
-    50%   { translate: -26vh 0;  scale: -1 1; }   /* se retourne hors de l'écran */
-    99%   { translate: 100vw 0;  scale: -1 1; }   /* ressort à droite */
-    100%  { translate: 100vw 0;  scale: 1 1; }
+    animation: chien-sautille 1.6s ease-in-out infinite;
 }
 @keyframes chien-sautille {
-    0%   { transform: translateY(0)    rotate(0deg)  scale(1.05, 0.94); }  /* au sol, écrasé */
-    20%  { transform: translateY(-2vh) rotate(-3deg) scale(0.97, 1.04); }  /* s'élance */
-    50%  { transform: translateY(-6vh) rotate(-5deg) scale(1, 1); }        /* en l'air */
-    80%  { transform: translateY(-1vh) rotate(1deg)  scale(0.98, 1.03); }  /* redescend */
-    100% { transform: translateY(0)    rotate(0deg)  scale(1.05, 0.94); }  /* atterrit */
+    0%, 100% { transform: translateY(0)     scale(1.03, 0.97); }
+    50%      { transform: translateY(-6px)  scale(1, 1); }
+}
+@media (max-height: 640px), (max-width: 900px) {
+    [data-testid="stSidebar"]::after { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .stApp::before { animation: none; left: auto; right: 3vw; }
+    [data-testid="stSidebar"]::after { animation: none; }
+}
+[data-testid="stFileUploaderDropzone"] button * { font-size: 0; }
+[data-testid="stFileUploaderDropzone"] button::after { content: "Importer"; font-size: 0.875rem; }
+[data-testid="stFileUploaderDropzoneInstructions"] * { font-size: 0; }
+[data-testid="stFileUploaderDropzoneInstructions"]::after {
+    content: "Excel · 200 Mo max. par fichier"; font-size: 0.75rem; opacity: 0.7;
 }
 </style>
 """)

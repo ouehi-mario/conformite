@@ -7,6 +7,7 @@ from traca.application import suivi as cas
 from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.format import fmt
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.source import choisir_source
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -22,6 +23,8 @@ def controler(reg: pd.DataFrame, liv: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
 def non_livreurs(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     return cas.sans_livraison(reg, liv)
 
+
+ui.intro("Les producteurs qui ont livré sont-ils dans le registre ? Livreurs hors registre avec le code du registre suggéré, détail de leurs livraisons, planteurs sans livraison et bilan par lot.")
 
 src = choisir_source(registre_requis=True, livraisons_requises=True)
 reg, liv = src.reg, src.liv
@@ -42,6 +45,24 @@ sans = non_livreurs(reg, liv)
 nb_reg = reg["code"].nunique()
 dans_lots = " dans les lots sélectionnés" if lots else ""
 
+# ------------------------------------------------------------------ indicateurs (courbes : un point par lot)
+with st.container(horizontal=True):
+    st.metric("Producteurs livreurs", fmt(len(controle)), border=True, chart_data=par_lot["Producteurs"].tolist(),
+              help=f"{len(par_lot)} lot(s) · courbe : producteurs par lot")
+    st.metric("Au registre", f"{len(au) / len(controle):.1%}" if len(controle) else "—", border=True,
+              delta=f"{fmt(len(au))} sur {fmt(len(controle))}", delta_color="gray", delta_arrow="off",
+              chart_data=(1 - par_lot["Part hors registre"].fillna(0)).tolist(),
+              help="Part des producteurs livreurs présents dans le registre · courbe : part par lot")
+    ui.indicateur_alerte("Hors registre", len(hors), grave=True,
+                         ko=f"{fmt(len(avec_sugg))} avec suggestion",
+                         help="Producteurs qui ont livré sans figurer dans le registre")
+    ui.indicateur_alerte("Poids hors registre", int(poids_hors), valeur=f"{fmt(poids_hors)} kg", grave=True,
+                         ko=f"{poids_hors / poids_total:.1%} du livré" if poids_total else "à vérifier",
+                         help="Poids livré par des producteurs absents du registre")
+    ui.indicateur_alerte("Planteurs sans livraison", len(sans), ok="tous ont livré",
+                         ko=f"{len(sans) / nb_reg:.1%} du registre" if nb_reg else "à vérifier",
+                         help="Planteurs du registre qui n'ont pas livré" + dans_lots)
+
 # ------------------------------------------------------------------ verdict
 if len(hors):
     st.error(f"**{fmt(len(hors))} producteur(s)** ont livré **{fmt(poids_hors)} kg** sans figurer dans le "
@@ -54,7 +75,7 @@ if len(hors):
              title="Livreurs hors registre", icon=":material/person_off:")
     portee = f"{len(lots)} lot(s) sélectionné(s)" if lots else "tous les lots"
     st.download_button(
-        f"Exporter les {fmt(len(hors))} hors registre en Excel",
+        f"Télécharger les {fmt(len(hors))} producteurs hors registre (Excel)",
         lambda: cas.exporter_hors_registre(reg, liv, f"{src.nom} — {portee}"),
         f"Hors_registre_{pd.Timestamp.today():%Y-%m-%d}.xlsx", mime=XLSX, type="primary",
         icon=":material/download:", on_click="ignore", key="cr_export_hors",
@@ -73,22 +94,6 @@ else:
     st.info(f"Les {fmt(nb_reg)} planteurs du registre ont tous livré{dans_lots}.",
             icon=":material/groups:")
 
-# ------------------------------------------------------------------ indicateurs
-hb.cartes_degradees(
-    rose={"libelle": "Producteurs livreurs", "valeur": fmt(len(controle)),
-          "detail": f"{len(par_lot)} lot(s)", "serie": par_lot["Producteurs"].tolist()},
-    violet={"libelle": "Au registre",
-            "valeur": f"{len(au) / len(controle):.1%}" if len(controle) else "-",
-            "detail": f"{fmt(len(au))} producteur(s) sur {fmt(len(controle))}",
-            "serie": (1 - par_lot["Part hors registre"].fillna(0)).tolist()},
-    bleu={"libelle": "Hors registre", "valeur": fmt(len(hors)),
-          "detail": f"{fmt(len(avec_sugg))} avec suggestion",
-          "serie": par_lot["Producteurs hors registre"].tolist()},
-    orange={"libelle": "Poids hors registre", "valeur": f"{fmt(poids_hors)} kg",
-            "detail": f"{poids_hors / poids_total:.1%} du livré" if poids_total else "-",
-            "serie": par_lot["Poids hors registre (kg)"].tolist()},
-)
-
 # ------------------------------------------------------------------ liste des producteurs
 with st.container(key="carte-controle"):
     hb.entete_carte("Producteurs ayant livré", "Cliquez sur une ligne pour voir ses livraisons")
@@ -101,6 +106,7 @@ with st.container(key="carte-controle"):
                                     disabled=statut == "Au registre")
         recherche = st.text_input("Rechercher (code ou plantation)", placeholder="ex. SOCA-0929",
                                   key="cr_q")
+        ui.bouton_reinitialiser(["cr_statut", "cr_sugg", "cr_q"], key="cr_reset")
 
     vue = controle
     if statut == "Hors registre":
@@ -132,7 +138,7 @@ with st.container(key="carte-controle"):
         })
     with st.container(horizontal=True, vertical_alignment="center"):
         st.caption(f"{fmt(len(vue))} producteur(s) · {fmt(vue['Poids livré (kg)'].sum())} kg")
-        st.download_button("Télécharger cette liste (Excel)", lambda: cas.exporter_controle_registre(vue),
+        st.download_button("Télécharger les producteurs affichés (Excel)", lambda: cas.exporter_controle_registre(vue),
                            "Controle_registre_livreurs.xlsx", mime=XLSX, icon=":material/download:",
                            on_click="ignore")
 
@@ -164,6 +170,7 @@ with st.container(key="carte-sans-livraison"):
                                       placeholder="Toutes", key="sl_sections")
             q_sans = st.text_input("Rechercher (code ou nom)", placeholder="ex. ECA0001 ou KONAN",
                                    key="sl_q")
+            ui.bouton_reinitialiser(["sl_sections", "sl_q"], key="sl_reset")
         vue_sans = sans
         if sections:
             vue_sans = vue_sans[vue_sans["Section"].astype(str).isin(sections)]
@@ -180,7 +187,7 @@ with st.container(key="carte-sans-livraison"):
         with st.container(horizontal=True, vertical_alignment="center"):
             st.caption(f"{fmt(len(vue_sans))} planteur(s) · {fmt(vue_sans['Surface (ha)'].sum(), 2)} ha · "
                        f"{fmt(vue_sans['Estimation (kg)'].sum())} kg estimés")
-            st.download_button("Exporter les planteurs sans livraison (Excel)",
+            st.download_button("Télécharger les planteurs sans livraison (Excel)",
                                lambda: cas.exporter_sans_livraison(vue_sans),
                                f"Registre_sans_livraison_{pd.Timestamp.today():%Y-%m-%d}.xlsx", mime=XLSX,
                                icon=":material/download:", on_click="ignore", key="sl_export")

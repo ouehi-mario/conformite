@@ -186,12 +186,12 @@ with st.container(key="carte-compl-export"):
     with st.container(horizontal=True):
         if nouveau is not None:
             st.download_button(
-                "Nouveau registre au format de la référence (Excel)", nouveau,
-                f"{Path(nom_reg).stem} - nouveau registre.xlsx", mime=XLSX, type="primary",
+                "Télécharger le nouveau registre au format de la référence (Excel)", nouveau,
+                f"{Path(nom_reg).stem} - nouveau registre.xlsx", mime=XLSX,
                 icon=":material/download:", on_click="ignore", key="compl_export_reference",
                 help="Onglets et colonnes de la référence uniquement, remplis avec le registre après traitement.")
         st.download_button(
-            "Registre chargé enrichi (Excel)", res.fichier, f"{Path(nom_reg).stem} - complété.xlsx", mime=XLSX,
+            "Télécharger le registre chargé enrichi (Excel)", res.fichier, f"{Path(nom_reg).stem} - complété.xlsx", mime=XLSX,
             icon=":material/download:", on_click="ignore", key="compl_export_bas",
             help="Le registre chargé avec toutes ses colonnes et ses autres onglets, plus les colonnes ajoutées et les "
                  "valeurs remplacées.")

@@ -12,7 +12,7 @@ from traca.application import conformite as cas
 from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
                                       FORMAT_DIFFERENT, TROUVE)
 from traca.presentation.streamlit import habillage as hb
-from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier
+from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier, pour_affichage
 from traca.presentation.streamlit.format import fmt
 
 # Clés de session : le fichier Fairtrade est partagé avec la page « Registre Fairtrade ».
@@ -83,6 +83,28 @@ except (ValueError, KeyError) as exc:
 presence = [v for v in res.verifications if not v.nombres]
 unites = next((v for v in res.verifications if v.nombres), None)
 
+# ------------------------------------------------------------------ indicateurs
+# Couleur selon le statut : vert si rien d'absent, orange sous 1 % d'absents, rouge au-delà.
+with st.container(horizontal=True):
+    for v in presence:
+        s = res.comparaisons[v.nom].synthese
+        absents = s["Absents du référentiel"]
+        couleur = "green" if not absents else ("orange" if absents / max(s["Codes OCEAN distincts"], 1) < 0.01
+                                               else "red")
+        st.metric(v.libelle, f"{s['Taux de conformité']:.1%}", border=True,
+                  delta="aucun absent" if not absents else f"{fmt(absents)} absent(s)",
+                  delta_color=couleur, delta_arrow="off",
+                  help=f"Taux de conformité : {fmt(s['Trouvés'])} code(s) OCEAN trouvé(s) sur "
+                       f"{fmt(s['Codes OCEAN distincts'])}, dont {fmt(s['Trouvés à un format près'])} à un format "
+                       f"près (à vérifier) · {fmt(s['Seulement dans le référentiel'])} seulement dans le référentiel")
+    if res.ecarts_unites is not None:
+        n_ecarts = len(res.ecarts_unites)
+        st.metric("RA · écarts du nombre d'unités", f"{fmt(n_ecarts)} planteur(s)", border=True,
+                  delta="aucun écart" if not n_ecarts else "nombre de plantations différent",
+                  delta_color="green" if not n_ecarts else "orange", delta_arrow="off",
+                  help="Planteurs dont le nombre de plantations OCEAN diffère du nombre d'unités du RA "
+                       "(ce n'est pas un taux).")
+
 # ------------------------------------------------------------------ verdict
 # « Trouvé à un format près » compte comme trouvé : ce n'est pas un écart, mais il reste à vérifier.
 problemes, a_verifier = [], []
@@ -108,91 +130,17 @@ if a_verifier:
             "comptent comme **trouvés** et restent dans le fichier propre. Vérifiez-les : onglet « À vérifier » de "
             "l'export des anomalies.", title="Trouvés à un format près : à vérifier", icon=":material/fact_check:")
 
-n_anomalies = sum(len(res.comparaisons[v.nom].anomalies) for v in presence)
-with st.container(horizontal=True):
-    st.download_button(
-        "Télécharger le rapport de conformité (Excel)", lambda: cas.exporter(res),
-        f"Controle_OCEAN_{suffixe.replace(' ', '_')}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX, type="primary",
-        icon=":material/download:", on_click="ignore", key="conf_export",
-        help="Onglet Synthèse (avec les fichiers et colonnes comparés) et un onglet par vérification choisie, "
-             "listant chaque anomalie avec les numéros de ligne Excel.")
-    st.download_button(
-        f"Exporter les {fmt(n_anomalies)} anomalies (Excel)", lambda: cas.exporter_anomalies(res),
-        f"Anomalies_OCEAN_{suffixe.replace(' ', '_')}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
-        icon=":material/report:", on_click="ignore", key="conf_export_anomalies",
-        help="Résumé par vérification et par type, puis un onglet par type : À vérifier (trouvés à un format près), "
-             "Absents, Doublons, Vides ou suspects, Seulement dans le référentiel"
-             + (", et les écarts du nombre d'unités RA" if res.ecarts_unites is not None else "") + ".")
-    if res.absents is not None and len(res.absents):
-        refs = cas.refs_planteurs(res)
-        st.download_button(
-            f"Exporter les {fmt(len(res.absents))} planteurs absents du {' et du '.join(refs)} (Excel)",
-            lambda: cas.exporter_absents(res),
-            f"Planteurs_absents_{'_'.join(refs)}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
-            icon=":material/person_off:", on_click="ignore", key="conf_export_absents",
-            help=f"Planteurs d'OCEAN « Per farmer » absents {'à la fois ' if len(refs) > 1 else ''}du {' et du '.join(refs)} : colonnes "
-                 "d'origine, ligne Excel et nombre de plantations dans OCEAN.")
-
-# ------------------------------------------------------------------ fichier propre
-if res.retraits is not None:
-    nom_ocean, data_ocean = next((n, d) for s, n, d in fichiers if s == "OCEAN")
-    nom_propre = f"{Path(nom_ocean).stem} - propre {suffixe}.xlsx"
-    pl_retirees = res.plantations_detail if res.plantations_detail is not None else None
-    with st.container(key="carte-conf-registre"):
-        if len(res.retraits) or len(res.plantations_retirees):
-            motifs = res.retraits["Motif du retrait"].value_counts()
-            motifs_pl = pl_retirees["Motif du retrait"].value_counts() if pl_retirees is not None else {}
-            detail = (f"{fmt(len(res.retraits))} planteur(s) retiré(s)"
-                      + (" (" + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs.items()) + ")" if len(motifs) else "")
-                      + f" · {fmt(len(res.plantations_retirees))} plantation(s) retirée(s)"
-                      + (" (" + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs_pl.items()) + ")" if len(motifs_pl) else ""))
-        else:
-            detail = "Rien à retirer : tout le registre contrôlé est dans le référentiel"
-        hb.entete_carte(f"Fichier propre (registre OCEAN dans le {' et/ou le '.join(referentiels)})",
-                        detail + " · les codes trouvés à un format près sont gardés · chaque planteur gardé a au "
-                                 "moins une plantation · le fichier d'origine n'est pas modifié")
-        if len(res.retraits):
-            with st.expander(f"Planteurs retirés ({fmt(len(res.retraits))})", icon=":material/playlist_remove:"):
-                st.dataframe(res.retraits, hide_index=True, alt="Planteurs retirés du fichier propre")
-        if pl_retirees is not None and len(pl_retirees):
-            with st.expander(f"Plantations retirées ({fmt(len(pl_retirees))})", icon=":material/playlist_remove:"):
-                st.dataframe(pl_retirees, hide_index=True, alt="Plantations retirées du fichier propre")
-
-        with st.container(horizontal=True):
-            st.download_button(
-                "Télécharger le fichier propre (Excel)", lambda: cas.nouveau_registre(res, data_ocean),
-                nom_propre, mime=XLSX, type="primary",
-                icon=":material/cleaning_services:", on_click="ignore", key="conf_export_registre",
-                help="Copie du registre OCEAN qui ne garde que les planteurs et plantations présents dans le "
-                     "référentiel (exactement ou à un format près). Seuls les onglets « Per farm » et « Per farmer » "
-                     "sont réécrits ; formules, filtre et mises en forme sont recalés.")
-            if st.button("Compléter ce registre selon la référence", icon=":material/playlist_add:",
-                         key="conf_vers_completion",
-                         help="Ouvre la page « Compléter le registre » avec le fichier propre déjà chargé."):
-                # passé à la page de complétion comme un fichier importé
-                st.session_state["compl_registre_source"] = (nom_propre, cas.nouveau_registre(res, data_ocean))
-                st.session_state["_compl_registre_importe"] = True
-                st.switch_page("traca/presentation/streamlit/pages/completion.py")
-
-# ------------------------------------------------------------------ indicateurs
-with st.container(horizontal=True):
-    for v in presence:
-        s = res.comparaisons[v.nom].synthese
-        st.metric(v.libelle, f"{s['Taux de conformité']:.1%}", border=True,
-                  help=f"{fmt(s['Trouvés'])} code(s) OCEAN trouvé(s) sur {fmt(s['Codes OCEAN distincts'])}, dont "
-                       f"{fmt(s['Trouvés à un format près'])} à un format près (à vérifier) · "
-                       f"{fmt(s['Absents du référentiel'])} absent(s) · "
-                       f"{fmt(s['Seulement dans le référentiel'])} seulement dans le référentiel")
-    if res.ecarts_unites is not None:
-        st.metric(unites.libelle, fmt(len(res.ecarts_unites)), border=True,
-                  help="Planteurs dont le nombre de plantations OCEAN diffère du nombre d'unités du RA")
-
 if not res.synthese.empty:
     with st.container(key="carte-conf-synthese"):
         hb.entete_carte("Synthèse", "Une ligne par vérification · taux = codes trouvés (exactement ou à un format "
                                     "près, ceux-ci à vérifier) ÷ codes OCEAN distincts")
+        PRINCIPALES = ["Taux de conformité", "Codes OCEAN distincts", "Trouvés", "Absents du référentiel",
+                       "Trouvés à un format près", "Seulement dans le référentiel"]
+        toutes = st.toggle("Toutes les colonnes", key="conf_synthese_toutes",
+                           help="Doublons, valeurs suspectes, lignes lues… (aussi dans le rapport Excel).")
         st.dataframe(
             res.synthese.set_index("Vérification"), alt="Synthèse des vérifications de conformité",
+            column_order=None if toutes else [c for c in PRINCIPALES if c in res.synthese.columns],
             column_config={"Taux de conformité": st.column_config.ProgressColumn(
                 "Taux de conformité", format="percent", min_value=0.0, max_value=1.0)})
 
@@ -234,6 +182,77 @@ with st.container(key="carte-conf-detail"):
                                               required=True, key=f"conf_statut_{i}")
                 st.dataframe(comp.statuts if statut == "Tous" else comp.statuts[comp.statuts["Statut"] == statut],
                              hide_index=True, height=360, alt=f"Statut des codes OCEAN : {v.libelle}")
+
+# ------------------------------------------------------------------ livrables
+if res.retraits is not None:
+    nom_ocean, data_ocean = next((n, d) for s, n, d in fichiers if s == "OCEAN")
+    nom_propre = f"{Path(nom_ocean).stem} - propre {suffixe}.xlsx"
+    pl_retirees = res.plantations_detail if res.plantations_detail is not None else None
+    with st.container(key="carte-conf-registre"):
+        if len(res.retraits) or len(res.plantations_retirees):
+            motifs = res.retraits["Motif du retrait"].value_counts()
+            motifs_pl = pl_retirees["Motif du retrait"].value_counts() if pl_retirees is not None else {}
+            detail = (f"{fmt(len(res.retraits))} planteur(s) retiré(s)"
+                      + (" (" + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs.items()) + ")" if len(motifs) else "")
+                      + f" · {fmt(len(res.plantations_retirees))} plantation(s) retirée(s)"
+                      + (" (" + ", ".join(f"{fmt(n)} : {m}" for m, n in motifs_pl.items()) + ")" if len(motifs_pl) else ""))
+        else:
+            detail = "Rien à retirer : tout le registre contrôlé est dans le référentiel"
+        hb.entete_carte(f"Fichier propre (registre OCEAN dans le {' et/ou le '.join(referentiels)})",
+                        detail + " · les codes trouvés à un format près sont gardés · chaque planteur gardé a au "
+                                 "moins une plantation · le fichier d'origine n'est pas modifié")
+        if len(res.retraits):
+            with st.expander(f"Planteurs retirés ({fmt(len(res.retraits))})", icon=":material/playlist_remove:"):
+                st.dataframe(pour_affichage(res.retraits), hide_index=True,
+                             alt="Planteurs retirés du fichier propre")
+        if pl_retirees is not None and len(pl_retirees):
+            with st.expander(f"Plantations retirées ({fmt(len(pl_retirees))})", icon=":material/playlist_remove:"):
+                st.dataframe(pour_affichage(pl_retirees), hide_index=True,
+                             alt="Plantations retirées du fichier propre")
+
+        with st.container(horizontal=True):
+            st.download_button(
+                "Télécharger le fichier propre (Excel)", lambda: cas.nouveau_registre(res, data_ocean),
+                nom_propre, mime=XLSX, type="primary",
+                icon=":material/cleaning_services:", on_click="ignore", key="conf_export_registre",
+                help="Copie du registre OCEAN qui ne garde que les planteurs et plantations présents dans le "
+                     "référentiel (exactement ou à un format près). Seuls les onglets « Per farm » et « Per farmer » "
+                     "sont réécrits ; formules, filtre et mises en forme sont recalés.")
+            if st.button("Compléter ce registre selon la référence", icon=":material/playlist_add:",
+                         key="conf_vers_completion",
+                         help="Ouvre la page « Compléter le registre » avec le fichier propre déjà chargé."):
+                # passé à la page de complétion comme un fichier importé
+                st.session_state["compl_registre_source"] = (nom_propre, cas.nouveau_registre(res, data_ocean))
+                st.session_state["_compl_registre_importe"] = True
+                st.switch_page("traca/presentation/streamlit/pages/completion.py")
+
+
+n_anomalies = sum(len(res.comparaisons[v.nom].anomalies) for v in presence)
+st.caption("Exports pour vérifier ou partager le contrôle :")
+with st.container(horizontal=True):
+    st.download_button(
+        "Télécharger le rapport de conformité (Excel)", lambda: cas.exporter(res),
+        f"Controle_OCEAN_{suffixe.replace(' ', '_')}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
+        icon=":material/download:", on_click="ignore", key="conf_export",
+        help="Onglet Synthèse (avec les fichiers et colonnes comparés) et un onglet par vérification choisie, "
+             "listant chaque anomalie avec les numéros de ligne Excel.")
+    st.download_button(
+        f"Télécharger les {fmt(n_anomalies)} anomalies (Excel)", lambda: cas.exporter_anomalies(res),
+        f"Anomalies_OCEAN_{suffixe.replace(' ', '_')}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
+        icon=":material/report:", on_click="ignore", key="conf_export_anomalies",
+        help="Résumé par vérification et par type, puis un onglet par type : À vérifier (trouvés à un format près), "
+             "Absents, Doublons, Vides ou suspects, Seulement dans le référentiel"
+             + (", et les écarts du nombre d'unités RA" if res.ecarts_unites is not None else "") + ".")
+    if res.absents is not None and len(res.absents):
+        refs = cas.refs_planteurs(res)
+        st.download_button(
+            f"Télécharger les {fmt(len(res.absents))} planteurs absents du {' et du '.join(refs)} (Excel)",
+            lambda: cas.exporter_absents(res),
+            f"Planteurs_absents_{'_'.join(refs)}_{date.today():%Y-%m-%d}.xlsx", mime=XLSX,
+            icon=":material/person_off:", on_click="ignore", key="conf_export_absents",
+            help=f"Planteurs d'OCEAN « Per farmer » absents {'à la fois ' if len(refs) > 1 else ''}du {' et du '.join(refs)} : colonnes "
+                 "d'origine, ligne Excel et nombre de plantations dans OCEAN.")
+
 
 with st.expander("Fichiers, onglets et colonnes comparés", icon=":material/description:"):
     st.dataframe(res.sources, hide_index=True, alt="Fichiers, onglets et colonnes lus pour le contrôle")

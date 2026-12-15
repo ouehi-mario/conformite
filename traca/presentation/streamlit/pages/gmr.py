@@ -9,6 +9,7 @@ from pathlib import Path
 import streamlit as st
 
 from traca.application import gmr as cas
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import afficher_feuilles, choisir_fichier
 
 
@@ -21,6 +22,8 @@ def lire(data: bytes) -> dict:
 def extraire(data: bytes) -> bytes:
     return cas.extraire_feuilles(data)
 
+
+ui.intro("Registre des membres du groupe Rainforest Alliance (GMR, annexe S13) : onglets « 1. l'exploitation agricole », « 2. produit agricole certifié » et « 3. unité agricole », affichés tels quels.")
 
 nom_fichier, data = choisir_fichier("gmr", "Fichier GMR", "Registre des membres du groupe (GMR, annexe S13)",
                                     cas.fichiers_du_poste,

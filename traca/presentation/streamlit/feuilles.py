@@ -21,17 +21,48 @@ def echapper(texte: str) -> str:
 
 
 def pour_affichage(df: pd.DataFrame) -> pd.DataFrame:
-    """Affichage seulement : une colonne mêlant texte et nombres est montrée en texte (sinon le
-    tableau ne peut pas l'afficher). Les valeurs ne changent pas ; les cellules vides restent vides."""
+    """Affichage seulement : une colonne qui a des cellules vides ou qui mêle texte et nombres est montrée
+    en texte, cellules vides affichées vides (et non « None ») ; sinon le tableau ne pourrait pas l'afficher.
+    Les valeurs du fichier ne changent pas."""
     out = df.copy()
     for col in out.columns:
-        types = {type(v) for v in out[col] if v is not None}
-        if len(types) > 1:
-            out[col] = out[col].map(lambda v: None if v is None else str(v))
+        if out[col].dtype != object:
+            continue
+        vide = out[col].isna()
+        types = {type(v) for v in out[col][~vide]}
+        if vide.any() or len(types) > 1:
+            out[col] = [("" if v else (x if isinstance(x, str) else str(x))) for x, v in zip(out[col], vide)]
     return out
 
 
+def entetes_courts(colonnes, longueur: int = 40) -> dict:
+    """column_config : en-tête réduit à sa première ligne (coupée à `longueur` caractères), libellé
+    complet en infobulle."""
+    config = {}
+    for c in colonnes:
+        complet = " ".join(str(c).split())
+        court = str(c).strip().splitlines()[0].strip() if str(c).strip() else str(c)
+        if len(court) > longueur:
+            court = court[:longueur - 1].rstrip() + "…"
+        if court != complet:
+            config[c] = st.column_config.Column(court, help=complet)
+    return config
+
+
 AUCUN = "— Ne pas utiliser —"
+
+
+def noms_courts(chemins: list[str]):
+    """format_func d'une liste de fichiers du poste : le nom seul (jamais le chemin complet, qui expose le
+    nom d'utilisateur) ; si deux fichiers ont le même nom, le dossier qui les contient est ajouté."""
+    noms = [Path(c).name for c in chemins]
+
+    def court(c: str) -> str:
+        if c == AUCUN:
+            return c
+        nom = Path(c).name
+        return f"{nom}  (dossier {Path(c).parent.name})" if noms.count(nom) > 1 else nom
+    return court
 
 
 def choisir_fichier(cle: str, titre: str, libelle: str, fichiers_du_poste: Callable[[], list[Path]],
@@ -69,7 +100,7 @@ def choisir_fichier(cle: str, titre: str, libelle: str, fichiers_du_poste: Calla
                 prec = ss.get(local)
                 choix = st.selectbox("Ou choisir un fichier trouvé sur le poste", options,
                                      index=options.index(prec) if prec in options else (1 if facultatif else 0),
-                                     format_func=lambda p: p if p == AUCUN else f"{Path(p).name}  ({Path(p).parent})",
+                                     format_func=noms_courts(options),
                                      key=f"{cle}_local")
                 ss[local] = choix
                 if choix == AUCUN:
@@ -100,14 +131,16 @@ def afficher_feuilles(feuilles: list, nom_fichier: str, cle: str, exporter: Call
                     t = t[t.apply(lambda r: r.astype("string").str.contains(q, case=False, regex=False)
                                   .fillna(False).any(), axis=1)]
                 if f.groupes:
-                    st.caption(f"Groupes de colonnes (ligne {f.ligne_entete - 1}) : "
-                               + " · ".join(f"**{echapper(g)}** (à partir de « {echapper(c.splitlines()[0][:40])} »)"
-                                            for c, g in f.groupes.items()))
+                    with st.expander(f"Groupes de colonnes ({len(f.groupes)}, ligne {f.ligne_entete - 1})",
+                                     icon=":material/view_column:"):
+                        st.markdown("\n".join(f"- **{echapper(g)}** : à partir de « {echapper(c.splitlines()[0][:40])} »"
+                                              for c, g in f.groupes.items()))
                 elif len(f.au_dessus):
                     with st.expander(f"Lignes au-dessus de l'en-tête (lignes 1 à {f.ligne_entete - 1})",
                                      icon=":material/vertical_align_top:"):
                         st.dataframe(pour_affichage(f.au_dessus), alt=f"Lignes au-dessus de l'en-tête de {f.titre}")
-                st.dataframe(pour_affichage(t), height=560, alt=f"Onglet {f.titre} sans modification")
+                st.dataframe(pour_affichage(t), height=560, alt=f"Onglet {f.titre} sans modification",
+                             column_config=entetes_courts(t.columns))
                 st.caption(f"{fmt(len(t))} ligne(s) sur {fmt(len(f.tableau))} · {t.shape[1]} colonne(s) · "
                            f"en-tête en ligne {f.ligne_entete} de l'onglet « {f.titre} »")
         st.download_button(libelle_export, exporter, nom_export, mime=XLSX, type="primary",
