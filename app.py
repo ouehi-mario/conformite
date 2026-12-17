@@ -93,6 +93,13 @@ page = st.navigation(
                      "Rainforest Alliance et Fairtrade ? Absents, doublons, codes suspects, nombre d'unités.",
             ),
             st.Page(
+                "traca/presentation/streamlit/pages/sans_parcelle.py",
+                title="Producteurs sans parcelle",
+                icon=":material/person_remove:",
+                help="Producteurs de « Per farmer » qui n'ont aucune parcelle dans « Per farm » du même registre "
+                     "OCEAN : choix de ceux à retirer et copie du registre sans eux.",
+            ),
+            st.Page(
                 "traca/presentation/streamlit/pages/completion.py",
                 title="Compléter le registre",
                 icon=":material/playlist_add:",

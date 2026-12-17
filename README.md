@@ -17,6 +17,7 @@ Les fichiers sources ne sont jamais modifiés : chaque traitement produit une co
 | **Registre RA (GMR)** / **Registre Fairtrade** | Affichent les onglets d'origine sans modification, et permettent de les exporter. |
 | **2. Registre OCEAN** | |
 | **Conformité RA / FT** | Vérifie si les codes planteurs et plantations du registre OCEAN sont dans les référentiels RA et FT : absents, doublons, codes suspects, nombre d'unités par planteur. Exporte le rapport, les planteurs absents du RA et du FT, et le nouveau registre sans les planteurs retirés. |
+| **Producteurs sans parcelle** | Liste les producteurs de « Per farmer » qui n'ont aucune parcelle dans « Per farm » du même registre. On coche ceux à retirer et on télécharge une copie du registre sans eux ; le fichier chargé n'est pas modifié. |
 | **Compléter le registre** | Ajoute au registre les colonnes de `REFERENCE_REGISTRE_OCEAN.xlsx` qui lui manquent, et les remplit. Une option remplace Aire, Rendement et Estimation de « Per farm » par les valeurs FT, sinon RA. Exporte le registre enrichi ou un nouveau registre au format de la référence. |
 | **Registre** | Consultation du registre, filtres et contrôles de saisie. |
 | **3. Livraisons** | |

@@ -144,6 +144,7 @@ ETAPES = [
     ("2. Registre OCEAN", "Vérifier que chaque planteur et chaque plantation sont dans les référentiels, obtenir "
                           "un fichier propre, puis le compléter selon la référence.",
      [("conformite.py", "Conformité RA / FT", ":material/fact_check:"),
+      ("sans_parcelle.py", "Producteurs sans parcelle", ":material/person_remove:"),
       ("completion.py", "Compléter le registre", ":material/playlist_add:"),
       ("registre.py", "Registre", ":material/groups:")]),
     ("3. Livraisons", "Contrôler les livraisons, repérer les livreurs hors registre et suivre ce que chaque "
