@@ -33,21 +33,26 @@ class TestSansParcelle(unittest.TestCase):
         self.assertEqual(list(an.planteurs["Ligne OCEAN"]), [4, 5])
         self.assertEqual(list(an.planteurs["Motif"]), [cas.A_VERIFIER, cas.SANS_PARCELLE])
         self.assertEqual(list(an.orphelines["Code Producteur"]), ["CL_0003", "ZZ_0009"])
+        self.assertEqual(list(an.orphelines["Motif"]), [cas.A_VERIFIER_PARCELLE, cas.SANS_PRODUCTEUR])
+        self.assertEqual(list(an.orphelines["Ligne OCEAN"]), [4, 5])
 
     def test_copie_sans_planteurs(self):
         src = _registre()
         an = cas.analyser(src)
-        wb = openpyxl.load_workbook(io.BytesIO(cas.registre_sans_planteurs(src, an, {5})))
+        wb = openpyxl.load_workbook(io.BytesIO(cas.registre_nettoye(src, an, {5}, {5})))
         self.assertEqual([r[0] for r in wb["Per Farmer"].iter_rows(values_only=True)],
                          ["Farmer Code", "AT_0001", "AT_0002 ", "CL-0003"])
-        self.assertEqual(wb["Per Farm"].max_row, 5)
+        self.assertEqual([r[1] for r in wb["Per Farm"].iter_rows(values_only=True)],
+                         ["Code Producteur", "AT_0001", "at_0002", "CL_0003"])
         self.assertEqual(wb["Autre"]["A1"].value, "gardé")
         self.assertEqual(openpyxl.load_workbook(io.BytesIO(src))["Per Farmer"].max_row, 5)  # source intacte
 
     def test_refuse_planteur_avec_parcelle(self):
         src = _registre()
         with self.assertRaises(ValueError):
-            cas.registre_sans_planteurs(src, cas.analyser(src), {2})
+            cas.registre_nettoye(src, cas.analyser(src), {2})
+        with self.assertRaises(ValueError):
+            cas.registre_nettoye(src, cas.analyser(src), parcelles={2})
 
 
 if __name__ == "__main__":
