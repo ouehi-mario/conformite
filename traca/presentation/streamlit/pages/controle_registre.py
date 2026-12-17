@@ -3,11 +3,15 @@
 import pandas as pd
 import streamlit as st
 
+from traca.application import gmr as cas_gmr
+from traca.application import sources
 from traca.application import suivi as cas
+from traca.application.conformite import FICHIERS_DU_POSTE
 from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.format import fmt, pct
 from traca.presentation.streamlit import ui
+from traca.presentation.streamlit.feuilles import choisir_fichier
 from traca.presentation.streamlit.source import Accueil, choisir_source
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -19,6 +23,16 @@ def controler(reg: pd.DataFrame, liv: pd.DataFrame) -> tuple[pd.DataFrame, pd.Da
     return cas.controler_livreurs(reg, liv), cas.hors_registre_lot_par_lot(reg, liv)
 
 
+@st.cache_data(show_spinner="Lecture du registre RA…", max_entries=3)
+def registre_ra(data: bytes) -> pd.DataFrame:
+    return cas_gmr.registre_pour_controle(data)
+
+
+@st.cache_data(show_spinner=False, max_entries=10)
+def rapprocher(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
+    return sources.rapprocher(reg, liv)
+
+
 @st.cache_data(show_spinner=False, max_entries=10)
 def non_livreurs(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     return cas.sans_livraison(reg, liv)
@@ -26,11 +40,33 @@ def non_livreurs(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
 
 ui.intro("Les producteurs qui ont livré sont-ils dans le registre ? Livreurs hors registre avec le code du registre suggéré, détail de leurs livraisons, planteurs sans livraison et bilan par lot.")
 
-src = choisir_source(registre_requis=True, livraisons_requises=True, accueil=Accueil("Contrôle registre", [
-    "les producteurs qui ont livré sans être dans le registre, avec le code du registre suggéré ;",
-    "le détail des livraisons de chaque producteur ;",
-    "les planteurs du registre qui n'ont pas livré, et le bilan hors registre par lot."]))
-reg, liv = src.reg, src.liv
+OCEAN, RA = "Registre OCEAN", "Registre RA"
+reference = st.segmented_control(
+    "Registre de contrôle", [OCEAN, RA], default=OCEAN, required=True, key="cr_reference",
+    help="Registre OCEAN : planteurs de « Per farmer ». Registre RA : membres du registre Rainforest Alliance "
+         "(annexe S13, onglet « 1. l'exploitation agricole ») ; les codes écrits autrement (CL-0001 / CL_0001) "
+         "sont rapprochés.")
+src = choisir_source(registre_requis=reference == OCEAN, livraisons_requises=True, accueil=Accueil(
+    "Contrôle registre", [
+        "les producteurs qui ont livré sans être dans le registre, avec le code du registre suggéré ;",
+        "le détail des livraisons de chaque producteur ;",
+        "les planteurs du registre qui n'ont pas livré, et le bilan hors registre par lot."]))
+reg, liv, nom_source = src.reg, src.liv, src.nom
+if reference == RA:
+    ss = st.session_state
+    if not ss.get("conf_ra_source") and ss.get("gmr_source"):  # RA déjà chargé sur la page Registre RA (GMR)
+        ss["conf_ra_source"], ss["_conf_ra_importe"] = ss["gmr_source"], True
+    nom_ra, data_ra = choisir_fichier("conf_ra", "Registre RA", "Registre RA", FICHIERS_DU_POSTE["RA"],
+                                      "Importez le registre RA (annexe S13 : onglets 1, 2 et 3).")
+    try:
+        reg = registre_ra(data_ra)
+    except (ValueError, KeyError) as exc:
+        st.error(str(exc), title="Lecture du registre RA impossible", icon=":material/error:")
+        st.stop()
+    liv = rapprocher(reg, liv)  # codes livrés écrits autrement qu'au RA (CL-0001 / CL_0001)
+    nom_source = f"registre RA {nom_ra} + {src.livraisons_nom} de livraison"
+    st.caption(f"Contrôle par rapport au **registre RA** « {nom_ra} » : {fmt(reg['code'].nunique())} membres. "
+               "« Au registre » = membre du RA.")
 
 # ------------------------------------------------------------------ période contrôlée (lots)
 lots_tries = liv.groupby("lot")["date"].min().sort_values().index.tolist()
@@ -79,7 +115,7 @@ if len(hors):
     portee = f"{len(lots)} lot(s) sélectionné(s)" if lots else "tous les lots"
     st.download_button(
         f"Télécharger les {fmt(len(hors))} producteurs hors registre (Excel)",
-        lambda: cas.exporter_hors_registre(reg, liv, f"{src.nom} — {portee}"),
+        lambda: cas.exporter_hors_registre(reg, liv, f"{nom_source} — {portee}"),
         f"Hors_registre_{pd.Timestamp.today():%Y-%m-%d}.xlsx", mime=XLSX, type="primary",
         icon=":material/download:", on_click="ignore", key="cr_export_hors",
         help="Onglets : Résumé, Producteurs hors registre (un par ligne, poids, lots, dates) et "

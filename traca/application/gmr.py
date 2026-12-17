@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from traca.domaine import gmr as dg
+from traca.domaine.registre import prepare_registre
 from traca.infrastructure import fichiers
 from traca.infrastructure.excel import gmr as xl
 
@@ -39,6 +40,18 @@ def charger_gmr(data: bytes) -> RegistreGmr:
     anomalies = dg.controler(exp, prod, uni, consolide)
     return RegistreGmr(exp, prod, uni, consolide, anomalies, dg.completude(exp),
                        dg.indicateurs(consolide, uni, anomalies), infos, xl.lire_feuilles_origine(data))
+
+
+def registre_pour_controle(data: bytes) -> pd.DataFrame:
+    """Registre RA présenté comme le registre OCEAN (une ligne par membre), pour contrôler les livreurs :
+    code = identifiant d'exploitation, nom du membre, surface certifiée (sinon totale), genre, village en
+    guise de section, nombre d'unités agricoles (onglet 3), estimation de récolte."""
+    g = charger_gmr(data).consolide
+    surface = pd.to_numeric(g["superficie_certifiee"], errors="coerce").fillna(
+        pd.to_numeric(g["superficie_totale"], errors="coerce"))
+    return prepare_registre(pd.DataFrame({
+        "Code planteur": g["id"], "Producteur": g["membre"], "Aire total (ha)": surface, "Genre": g["genre"],
+        "Section": g["village"], "#plantations": g["nb_unites_reel"], "Estimation (Kg)": g["estimation_recolte"]}))
 
 
 def lire_feuilles_origine(data: bytes) -> dict:

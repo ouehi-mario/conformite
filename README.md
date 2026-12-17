@@ -23,7 +23,7 @@ Les fichiers sources ne sont jamais modifiés : chaque traitement produit une co
 | **Registre** | Consultation du registre, filtres et contrôles de saisie. |
 | **3. Livraisons** | |
 | **Livraisons** | Consultation des lignes de livraison, filtres, contrôles de saisie et synthèses (par lot, par jour, par fichier). |
-| **Contrôle registre** | Vérifie si les producteurs qui ont livré sont dans le registre. Liste les livreurs hors registre (avec le code suggéré), les planteurs du registre sans livraison et le bilan par lot. |
+| **Contrôle registre** | Vérifie si les producteurs qui ont livré sont dans le registre OCEAN, ou au choix dans le registre RA seul (annexe S13 : membres de l'onglet 1, codes écrits autrement rapprochés). Liste les livreurs hors registre (avec le code suggéré), les planteurs du registre sans livraison et le bilan par lot. |
 | **SUIVI TRACA 25-26** | Reproduit la feuille de suivi : une ligne par planteur, un bloc par chargement. |
 
 ## Installation et lancement
