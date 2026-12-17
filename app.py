@@ -93,6 +93,14 @@ page = st.navigation(
                      "Rainforest Alliance et Fairtrade ? Absents, doublons, codes suspects, nombre d'unités.",
             ),
             st.Page(
+                "traca/presentation/streamlit/pages/rattachement.py",
+                title="Rattacher les parcelles",
+                icon=":material/swap_horiz:",
+                help="Parcelles de « Per farm » rangées sous un autre planteur que celui de leur code plantation : "
+                     "rattachement au bon planteur quand la superficie et le GPS du RA le confirment, liste des "
+                     "parcelles à vérifier, totaux de « Per farmer » recalculés.",
+            ),
+            st.Page(
                 "traca/presentation/streamlit/pages/sans_parcelle.py",
                 title="Producteurs sans parcelle",
                 icon=":material/person_remove:",
