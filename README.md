@@ -68,6 +68,7 @@ Le registre OCEAN peut avoir ses en-têtes en français ou en anglais : « Code 
 - Avant comparaison, les codes sont nettoyés : espaces de début et de fin retirés, casse ignorée.
 - Un code retrouvé seulement à un format près (tirets, zéros de tête, espaces internes, accents : « SOL-TAÏ-0002 P1 » pour « SOL-TAI-0002-P1 ») **compte comme trouvé**, mais il est signalé « à vérifier ».
 - Plantations : « P1-X » et « P-X » (par exemple OCEAN « P1-UPAS-BI-003 », RA « P-UPAS-BI-003 ») sont aussi trouvés à un format près, **seulement si le planteur n'a qu'une plantation de chaque côté**. Les données ne sont pas corrigées.
+- Plantations : « X _P1 » (ou « X _ ») d'OCEAN est trouvé à un format près quand le référentiel écrit le code du planteur seul, « X », pour son unique unité (ex. RA SCANCCB : « AT_0002 » pour « AT_0002 _P1 »), **seulement si le planteur X n'a qu'une plantation de chaque côté**. Côté OCEAN, X se lit dans le code plantation.
 - Taux de conformité = codes trouvés (exactement ou à un format près) ÷ codes OCEAN distincts.
 - Exports : rapport de conformité, anomalies (un onglet par type, « À vérifier » en premier), planteurs absents, fichier propre.
 

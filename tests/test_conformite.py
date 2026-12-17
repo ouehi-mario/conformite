@@ -2,7 +2,7 @@ import unittest
 
 import pandas as pd
 
-from traca.domaine.conformite import (D_P1, A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
+from traca.domaine.conformite import (D_P1, D_SEUL, A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
                                       FORMAT_DIFFERENT, TROUVE, cle_exacte, cle_format, comparer,
                                       codes_absents, comparer_nombres, planteurs_absents)
 from traca.infrastructure.excel.conformite import trouver_colonne, trouver_onglet
@@ -49,6 +49,30 @@ class TestPlantationUnique(unittest.TestCase):
 
     def test_autre_planteur_pas_rapproche(self):
         c = comparer(_s(["P1-X-1"]), _s(["P-X-1"]), _s(["A"]), _s(["B"]))
+        self.assertEqual(c.statuts["Statut"].tolist(), [ABSENT])
+
+
+class TestCodePlanteurSeul(unittest.TestCase):
+    def test_x_p1_egal_x_si_une_seule_plantation(self):
+        # OCEAN : AT_0002 (1 plantation), AT_0003 (2), TH2_0001 « _ » sans numéro, CL-0025 rangée sous CL-0026
+        ocean = _s(["AT_0002 _P1", "AT_0003 _P1", "AT_0003 _P2", "TH2_0001 _", "CL-0025 _P1", "AT_0009 _P1"])
+        oc_par = _s(["AT_0002", "AT_0003", "AT_0003", "TH2_0001", "CL-0026", "AT_0009"])
+        # RA : code du planteur seul pour une plantation unique ; AT_0009 a deux unités dans le RA
+        ref = _s(["AT_0002 ", "AT_0003 P1", "AT_0003 P2", "TH2_0001", "CL_0025", "AT_0009", "AT_0009 P2"])
+        ref_par = _s(["AT_0002", "AT_0003", "AT_0003", "TH2_0001", "CL_0025", "AT_0009", "AT_0009"])
+        c = comparer(ocean, ref, oc_par, ref_par)
+        st = dict(zip(c.statuts["Code OCEAN"], c.statuts["Statut"]))
+        self.assertEqual(st, {"AT_0002 _P1": FORMAT_DIFFERENT, "AT_0003 _P1": FORMAT_DIFFERENT,
+                              "AT_0003 _P2": FORMAT_DIFFERENT, "TH2_0001 _": FORMAT_DIFFERENT,
+                              "CL-0025 _P1": FORMAT_DIFFERENT, "AT_0009 _P1": ABSENT})
+        fmt = c.anomalies[c.anomalies["Type d'anomalie"] == A_FORMAT]
+        details = dict(zip(fmt["Code"], fmt["Détail"]))
+        self.assertEqual(details["AT_0002 _P1"], D_SEUL)
+        self.assertNotEqual(details["TH2_0001 _"], D_SEUL)   # déjà retrouvé à un format près (TH|2|1)
+        self.assertNotEqual(details["AT_0003 _P1"], D_SEUL)    # P1 / P2 de chaque côté : format près
+
+    def test_sans_planteurs_pas_de_rapprochement(self):
+        c = comparer(_s(["AT_0002 _P1"]), _s(["AT_0002"]))
         self.assertEqual(c.statuts["Statut"].tolist(), [ABSENT])
 
 

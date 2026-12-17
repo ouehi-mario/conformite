@@ -16,29 +16,17 @@ proche) ; l'estimation devient rendement moyen × nouvelle superficie."""
 from __future__ import annotations
 
 import math
-import re
 from dataclasses import dataclass
 
 import pandas as pd
 
-from traca.domaine.conformite import cle_format
+from traca.domaine.conformite import cle_format, producteur_du_code  # noqa: F401 (réexporté)
 
 TOLERANCE_HA = 0.05
 TOLERANCE_GPS = 0.002   # degré, environ 200 m
 
 RATTACHER = "À rattacher"
 A_VERIFIER = "À vérifier"
-
-_SUFFIXE = re.compile(r"(\s+_?P?\d*|[\s_-]+P\d+)\s*$", flags=re.I)
-
-
-def producteur_du_code(code_plantation) -> str:
-    """Partie « planteur » d'un code plantation : « CL-0025 _P1 » → « CL-0025 », « TH2_0001 _ » →
-    « TH2_0001 », « AT_0002_P1 » → « AT_0002 », « AT_0002 » → « AT_0002 »."""
-    if code_plantation is None or (isinstance(code_plantation, float) and math.isnan(code_plantation)):
-        return ""
-    return _SUFFIXE.sub("", str(code_plantation).strip()).strip()
-
 
 def nombre(v) -> float | None:
     try:

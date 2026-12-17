@@ -4,6 +4,13 @@ doublons, champs vides ou suspects.
 Un code retrouvé seulement à un format près (« SOL-1 P1 » pour « SOL-1-P1 ») compte comme trouvé
 (taux de conformité, fichier propre) mais il est signalé « à vérifier » (règle validée).
 
+Plantations (règles validées), pour un planteur qui n'a qu'une plantation de chaque côté :
+- « P1-X » = « P-X » ;
+- « X _P1 » (ou « X _ ») d'OCEAN = « X » du référentiel, quand le référentiel écrit le code du planteur seul
+  pour son unique plantation (ex. RA SCANCCB : « AT_0002 » pour « AT_0002 _P1 »). Côté OCEAN, X et son nombre
+  de plantations se lisent dans les codes plantation (une parcelle rangée sous un autre Farmer Code compte
+  pour X : son rattachement se corrige dans la page « Rattacher les parcelles »).
+
 Les codes sont seulement normalisés pour la comparaison ; les valeurs d'origine sont restituées
 telles quelles. Une colonne est passée sous forme de Series dont l'index est le numéro de ligne Excel."""
 
@@ -51,6 +58,16 @@ def cle_format(v) -> str:
     sans_accents = "".join(c for c in unicodedata.normalize("NFKD", cle_exacte(v)) if not unicodedata.combining(c))
     blocs = re.findall(r"[A-Z]+|\d+", sans_accents)
     return "|".join(str(int(b)) if b.isdigit() else b for b in blocs)
+
+
+_SUFFIXE_PLANTATION = re.compile(r"(\s+_?P?\d*|[\s_-]+P\d+)\s*$", flags=re.I)
+
+
+def producteur_du_code(code_plantation) -> str:
+    """Partie « planteur » d'un code plantation : « CL-0025 _P1 » → « CL-0025 », « TH2_0001 _ » →
+    « TH2_0001 », « AT_0002_P1 » → « AT_0002 », « AT_0003 P2 » → « AT_0003 », « AT_0002 » → « AT_0002 »."""
+    t = _texte(code_plantation).strip()
+    return _SUFFIXE_PLANTATION.sub("", t).strip() if t else ""
 
 
 def cle_plantation_unique(v) -> str:
@@ -111,17 +128,23 @@ COLONNES_ANOMALIES = ["Type d'anomalie", "Côté", "Code", "Lignes OCEAN", "Code
 D_FORMAT = "Compté comme trouvé ; à vérifier : même code écrit différemment"
 D_P1 = ("Compté comme trouvé ; à vérifier : « P1 » d'un côté, « P » de l'autre, pour un planteur qui n'a "
         "qu'une plantation de chaque côté")
+D_SEUL = ("Compté comme trouvé ; à vérifier : le référentiel écrit le code du planteur seul pour son unique "
+          "plantation, pour un planteur qui n'a qu'une plantation de chaque côté")
 
 
-def _uniques(codes: pd.Series, parents: pd.Series) -> dict[tuple[str, str], str]:
-    """{(planteur, clé P1 = P): code} pour les planteurs qui n'ont qu'une plantation (codes distincts)."""
+def _seules(codes: pd.Series, parents: pd.Series) -> dict[str, str]:
+    """{planteur (clé format): clé exacte de son unique plantation} pour les planteurs qui n'en ont qu'une."""
     par_parent: dict[str, set[str]] = {}
     for ligne, v in codes.items():
         k, p = cle_exacte(v), cle_format(parents.get(ligne))
         if k and p:
             par_parent.setdefault(p, set()).add(k)
-    return {(p, cle_plantation_unique(next(iter(ks)))): next(iter(ks))
-            for p, ks in par_parent.items() if len(ks) == 1}
+    return {p: next(iter(ks)) for p, ks in par_parent.items() if len(ks) == 1}
+
+
+def _uniques(codes: pd.Series, parents: pd.Series) -> dict[tuple[str, str], str]:
+    """{(planteur, clé P1 = P): code} pour les planteurs qui n'ont qu'une plantation (codes distincts)."""
+    return {(p, cle_plantation_unique(k)): k for p, k in _seules(codes, parents).items()}
 
 
 def comparer(ocean: pd.Series, ref: pd.Series, ocean_parents: pd.Series | None = None,
@@ -145,6 +168,10 @@ def comparer(ocean: pd.Series, ref: pd.Series, ocean_parents: pd.Series | None =
     par_parent = ocean_parents is not None and ref_parents is not None
     oc_uniques = {v: cle for cle, v in _uniques(ocean, ocean_parents).items()} if par_parent else {}
     ref_uniques = _uniques(ref, ref_parents) if par_parent else {}
+    # planteur X d'un code OCEAN = partie planteur du code plantation (« CL-0025 _P1 » → CL-0025), même si la
+    # ligne est rangée sous un autre Farmer Code (parcelle mal rattachée : page « Rattacher les parcelles »)
+    oc_seules = {k: x for x, k in _seules(ocean, ocean.map(producteur_du_code)).items()} if par_parent else {}
+    ref_seules = _seules(ref, ref_parents) if par_parent else {}
 
     lignes_statut, anomalies = [], []
     trouves_ref = set()
@@ -157,6 +184,10 @@ def comparer(ocean: pd.Series, ref: pd.Series, ocean_parents: pd.Series | None =
             statut, k_ref = FORMAT_DIFFERENT, ref_par_format[cle_format(k)][0]
         elif k in oc_uniques and oc_uniques[k] in ref_uniques:
             statut, k_ref, detail = FORMAT_DIFFERENT, ref_uniques[oc_uniques[k]], D_P1
+        elif (k in oc_seules and oc_seules[k] in ref_seules
+              and cle_format(ref_seules[oc_seules[k]]) == oc_seules[k]):
+            # « X _P1 » (planteur X, une seule plantation) = « X » du référentiel (son unique unité)
+            statut, k_ref, detail = FORMAT_DIFFERENT, ref_seules[oc_seules[k]], D_SEUL
         else:
             statut, k_ref = ABSENT, None
         if k_ref:
