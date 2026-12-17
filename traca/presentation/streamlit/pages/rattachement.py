@@ -17,6 +17,8 @@ from traca.presentation.streamlit.format import fmt
 
 COLONNES = ["Ligne OCEAN", "Motif", "Code plantation", "Planteur actuel", "Planteur proposé", "Superficie (ha)",
             "RA proposé · superficie", "RA proposé · GPS", "RA actuel · superficie", "RA actuel · GPS"]
+VALEURS_RA = ["Unité RA", "RA · superficie", "RA · latitude", "RA · longitude"]
+REMPLACER = "Remplacer par le RA"
 
 
 @st.cache_data(show_spinner="Recherche des parcelles mal rattachées…", max_entries=3)
@@ -25,26 +27,39 @@ def analyser(ocean: bytes, ra: bytes) -> cas.Analyse:
 
 
 @st.cache_data(show_spinner="Préparation du registre avec les parcelles rattachées…", max_entries=3)
-def rattacher(ocean: bytes, ra: bytes, lignes: tuple[int, ...]) -> tuple[bytes, pd.DataFrame]:
-    return cas.rattacher(ocean, analyser(ocean, ra), set(lignes))
+def rattacher(ocean: bytes, ra: bytes, lignes: tuple[int, ...],
+              remplacer: tuple[int, ...]) -> tuple[bytes, pd.DataFrame]:
+    return cas.rattacher(ocean, analyser(ocean, ra), set(lignes), set(remplacer))
 
 
-def choisir(table: pd.DataFrame, coche: bool, cle: str) -> list[int]:
-    """Tableau avec une case « Rattacher » (cochée par défaut si `coche`) ; renvoie les lignes Excel cochées."""
-    t = table[COLONNES].copy()
+def choisir(table: pd.DataFrame, coche, cle: str, remplacer=None) -> tuple[list[int], list[int]]:
+    """Tableau avec une case « Rattacher » (valeur par défaut `coche` : booléen ou série) et, si `remplacer`
+    est donné, une case « Remplacer par le RA ». Renvoie (lignes à rattacher, lignes à remplacer)."""
+    t = table[COLONNES + (VALEURS_RA if remplacer is not None else [])].copy()
+    if remplacer is not None:
+        t.insert(0, REMPLACER, remplacer)
     t.insert(0, "Rattacher", coche)
     vue = pour_affichage(t)
     edite = st.data_editor(
         vue, hide_index=True, key=cle, height=min(38 + 35 * len(vue), 520),
-        disabled=[c for c in vue.columns if c != "Rattacher"],
+        disabled=[c for c in vue.columns if c not in ("Rattacher", REMPLACER)],
         column_config={"Rattacher": st.column_config.CheckboxColumn(
                            "Rattacher", help="Rattacher la parcelle au planteur proposé dans la copie du registre"),
+                       REMPLACER: st.column_config.CheckboxColumn(
+                           REMPLACER, help="Reprendre dans « Per farm » la superficie, la latitude et la longitude "
+                                           "de l'unité RA du planteur proposé (estimation = rendement × superficie)"),
                        "Ligne OCEAN": st.column_config.NumberColumn("Ligne OCEAN", format="%d"),
                        "Superficie (ha)": st.column_config.NumberColumn("Superficie (ha)", format="%.4f"),
+                       "RA · superficie": st.column_config.NumberColumn("RA · superficie", format="%.4f"),
+                       "RA · latitude": st.column_config.NumberColumn("RA · latitude", format="%.6f"),
+                       "RA · longitude": st.column_config.NumberColumn("RA · longitude", format="%.6f"),
                        "Motif": st.column_config.TextColumn("Motif", width="large")})
     lignes = [int(l) for l, r in zip(t["Ligne OCEAN"], edite["Rattacher"]) if r]
-    st.caption(f"{fmt(len(lignes))} parcelle(s) cochée(s) sur {fmt(len(t))}.")
-    return lignes
+    remplacees = ([int(l) for l, r in zip(t["Ligne OCEAN"], edite[REMPLACER]) if r]
+                  if remplacer is not None else [])
+    st.caption(f"{fmt(len(lignes))} parcelle(s) à rattacher sur {fmt(len(t))}"
+               + (f" · {fmt(len(remplacees))} à remplacer par le RA." if remplacer is not None else "."))
+    return lignes, remplacees
 
 
 st.caption(
@@ -94,16 +109,33 @@ st.warning("Faites le rattachement **avant** de retirer les producteurs sans par
            icon=":material/swap_horiz:")
 
 choisies: list[int] = []
+remplacees: list[int] = []
 if not auto.empty:
     with st.container(key="carte-rat-auto"):
         hb.entete_carte("À rattacher", "Preuves du RA concordantes · décochez une parcelle pour la laisser où elle est "
                                        f"· « Ligne OCEAN » = ligne Excel de « {an.onglet_parcelles} »")
-        choisies += choisir(auto, True, f"rat_auto_{nom}_{len(ocean)}")
+        choisies += choisir(auto, True, f"rat_auto_{nom}_{len(ocean)}")[0]
 if not verif.empty:
     with st.container(key="carte-rat-verif"):
         hb.entete_carte("À vérifier", "Preuves insuffisantes ou contradictoires · cochez une parcelle après "
                                       "vérification pour la rattacher au planteur proposé")
-        choisies += choisir(verif, False, f"rat_verif_{nom}_{len(ocean)}")
+        n_rempl = int(verif["_remplacable"].sum())
+        if n_rempl:
+            st.info(f"**{fmt(n_rempl)} parcelle(s) ont une superficie ou un GPS différents du RA.** « {REMPLACER} » "
+                    "reprend dans « Per farm » la superficie, la latitude et la longitude de l'unité RA du planteur "
+                    "proposé (celle dont la superficie est la plus proche : colonnes « Unité RA » et « RA · … ») ; "
+                    "l'estimation devient rendement × superficie. Le polygone (wkt_geom) n'est pas modifié. Cochées "
+                    "par défaut, ainsi que « Rattacher » quand c'était le seul obstacle.",
+                    icon=":material/sync_alt:")
+        r, v = choisir(verif, verif["_seulement_valeurs"] & verif["_rattachable"],
+                       f"rat_verif_{nom}_{len(ocean)}", remplacer=verif["_remplacable"])
+        choisies += r
+        hors = sorted(set(v) - set(verif.loc[verif["_remplacable"], "Ligne OCEAN"]))
+        if hors:
+            st.warning(f"{fmt(len(hors))} parcelle(s) cochée(s) « {REMPLACER} » n'ont pas de valeur RA à reprendre "
+                       "(superficie et GPS déjà concordants, ou planteur absent du RA). Lignes : "
+                       + ", ".join(map(str, hors)) + ".", icon=":material/info:")
+        remplacees = [l for l in v if l not in hors]
         possibles = set(t.loc[t["_rattachable"], "Ligne OCEAN"])
         refusees = sorted(set(choisies) - possibles)
         if refusees:
@@ -115,17 +147,21 @@ if not verif.empty:
 # ------------------------------------------------------------------ export
 with st.container(key="carte-rat-export"):
     hb.entete_carte("Registre rattaché", "Copie du registre chargé · « Per farm » : Farmer Code, genre et section des "
-                                         "parcelles cochées · « Per farmer » : totaux recalculés")
+                                         "parcelles cochées, valeurs reprises du RA · « Per farmer » : totaux "
+                                         "recalculés")
     recap = pd.DataFrame()
     with st.container(horizontal=True):
-        if choisies:
+        if choisies or remplacees:
             try:
-                fichier, recap = rattacher(ocean, ra, tuple(sorted(choisies)))
+                fichier, recap = rattacher(ocean, ra, tuple(sorted(choisies)), tuple(sorted(remplacees)))
             except ValueError as exc:
                 st.error(str(exc), title="Rattachement impossible", icon=":material/error:")
             else:
                 st.download_button(
-                    f"Télécharger le registre avec {fmt(len(choisies))} parcelle(s) rattachée(s) (Excel)", fichier,
+                    "Télécharger le registre avec " + " et ".join(x for x in (
+                        f"{fmt(len(choisies))} parcelle(s) rattachée(s)" if choisies else "",
+                        f"{fmt(len(remplacees))} parcelle(s) reprise(s) du RA" if remplacees else "") if x)
+                    + " (Excel)", fichier,
                     f"{Path(nom).stem} - parcelles rattachées.xlsx", mime=XLSX, type="primary",
                     icon=":material/download:", on_click="ignore", key="rat_export",
                     help="Seules les cellules modifiées changent ; les autres onglets, les formules et la mise en "
@@ -133,8 +169,9 @@ with st.container(key="carte-rat-export"):
         liste = exporter_tableaux(None, [
             ("Parcelles mal rattachées", "Décision proposée pour chaque parcelle dont le code plantation désigne un "
              "autre planteur que son Farmer Code (« Ligne OCEAN » = ligne Excel de Per farm).",
-             t[["Décision"] + COLONNES].assign(**{"Rattachée dans l'export": t["Ligne OCEAN"].isin(choisies)
-                                                  .map({True: "oui", False: "non"})})),
+             t[["Décision"] + COLONNES + VALEURS_RA].assign(**{
+                 "Rattachée dans l'export": t["Ligne OCEAN"].isin(choisies).map({True: "oui", False: "non"}),
+                 "Reprise du RA dans l'export": t["Ligne OCEAN"].isin(remplacees).map({True: "oui", False: "non"})})),
             ("Totaux Per farmer", "Totaux des planteurs qui gagnent ou perdent une parcelle, avant et après "
              "rattachement.", recap)])
         st.download_button("Télécharger la liste à vérifier (Excel)", liste,
@@ -142,8 +179,8 @@ with st.container(key="carte-rat-export"):
                            icon=":material/download:", on_click="ignore", key="rat_liste",
                            help="Toutes les parcelles mal rattachées, avec la décision et les preuves du RA, pour le "
                                 "contrôle terrain.")
-    if not choisies:
-        st.caption("Aucune parcelle cochée : rien à rattacher.")
+    if not choisies and not remplacees:
+        st.caption("Aucune parcelle cochée : rien à rattacher ni à remplacer.")
     elif not recap.empty:
         sans = recap[recap["Parcelles après"] == 0]
         with st.expander(f"Totaux recalculés dans « {an.onglet_planteurs} » ({fmt(len(recap))} planteur(s))",

@@ -5,7 +5,10 @@ Dans la copie produite :
 - « Per farm » : Farmer Code de chaque parcelle rattachée = code du planteur tel qu'écrit dans « Per farmer » ;
   genre et section = ceux de ce planteur dans « Per farmer » ;
 - « Per farmer » : pour chaque planteur qui gagne ou perd une parcelle, surface totale, nombre de plantations,
-  estimation et rendement recalculés à partir de ses parcelles (0 s'il n'en a plus)."""
+  estimation et rendement recalculés à partir de ses parcelles (0 s'il n'en a plus) ;
+- parcelles « remplacées par le RA » : superficie, latitude et longitude de « Per farm » = celles de l'unité RA
+  du planteur du code ; estimation = rendement moyen × nouvelle superficie ; le polygone (wkt_geom) n'est pas
+  touché."""
 
 from __future__ import annotations
 
@@ -65,6 +68,7 @@ def analyser(ocean: bytes | str | Path, ra: bytes | str | Path) -> Analyse:
         "estimation": _colonne(tu.columns, "Average Estimation (kg)"),
         "latitude": _colonne(tu.columns, "Latitude"),
         "longitude": _colonne(tu.columns, "Longitude"),
+        "rendement": _colonne(tu.columns, "Average Yield (kg/ha)"),
         "genre": _colonne(tu.columns, "Gender"),
         "section": _colonne(tu.columns, "Section"),
     }
@@ -73,16 +77,24 @@ def analyser(ocean: bytes | str | Path, ra: bytes | str | Path) -> Analyse:
     ra = regle.unites_ra(u[trouver_colonne(u.columns, "1. Identifiant interne unique")],
                          u[trouver_colonne(u.columns, "3. Superficie")],
                          u[trouver_colonne(u.columns, "4. Latitude")],
-                         u[trouver_colonne(u.columns, "5. Longitude")])
+                         u[trouver_colonne(u.columns, "5. Longitude")],
+                         u[trouver_colonne(u.columns, "2. Identifiant d")])
     parcelles = regle.classer(tu, col["parent"], col["plantation"], col["superficie"], col["latitude"],
                               col["longitude"], tp[col["code"]], ra)
     return Analyse(parcelles, tp, tu, pf.titre, pa.titre, col, len(tu))
 
 
-def rattacher(ocean: bytes | str | Path, analyse: Analyse, lignes: set[int]) -> tuple[bytes, pd.DataFrame]:
+def rattacher(ocean: bytes | str | Path, analyse: Analyse, lignes: set[int],
+              remplacer: set[int] = frozenset()) -> tuple[bytes, pd.DataFrame]:
     """Copie du registre avec les parcelles `lignes` (lignes Excel de « Per farm ») rattachées au planteur de
-    leur code, et les totaux de « Per farmer » recalculés. Renvoie (fichier, totaux avant / après)."""
+    leur code, les valeurs des parcelles `remplacer` reprises du RA, et les totaux de « Per farmer »
+    recalculés. Renvoie (fichier, totaux avant / après)."""
     a, col = analyse, analyse.col
+    a_remplacer = a.parcelles[a.parcelles["Ligne OCEAN"].isin(remplacer)]
+    hors = set(remplacer) - set(a_remplacer.loc[a_remplacer["_remplacable"], "Ligne OCEAN"])
+    if hors:
+        raise ValueError("Parcelle(s) sans valeur du RA à reprendre (lignes " + ", ".join(map(str, sorted(hors)))
+                         + ").")
     choix = a.parcelles[a.parcelles["Ligne OCEAN"].isin(lignes)]
     refusees = set(lignes) - set(choix.loc[choix["_rattachable"], "Ligne OCEAN"])
     if refusees:
@@ -95,6 +107,19 @@ def rattacher(ocean: bytes | str | Path, analyse: Analyse, lignes: set[int]) -> 
 
     cellules_pa: dict[str, object] = {}
     touches = set()
+    for _, r in a_remplacer.iterrows():
+        l = int(r["Ligne OCEAN"])
+        touches.add(cle_format(tu.at[l, col["parent"]]))
+        for c, v in (("superficie", r["RA · superficie"]), ("latitude", r["RA · latitude"]),
+                     ("longitude", r["RA · longitude"])):
+            if col[c] and v is not None and not pd.isna(v):
+                tu.at[l, col[c]] = v
+                cellules_pa[f"{lettre_pa[col[c]]}{l}"] = float(v)
+        rend = regle.nombre(tu.at[l, col["rendement"]]) if col["rendement"] else None
+        sup = regle.nombre(tu.at[l, col["superficie"]]) if col["superficie"] else None
+        if col["estimation"] and rend is not None and sup is not None:
+            tu.at[l, col["estimation"]] = rend * sup
+            cellules_pa[f"{lettre_pa[col['estimation']]}{l}"] = rend * sup
     for _, r in choix.iterrows():
         l, nouveau = int(r["Ligne OCEAN"]), r["Planteur proposé"]
         touches |= {cle_format(tu.at[l, col["parent"]]), cle_format(nouveau)}

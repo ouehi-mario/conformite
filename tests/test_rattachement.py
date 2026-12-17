@@ -80,6 +80,25 @@ class TestRattachement(unittest.TestCase):
         self.assertEqual(set(recap["Planteur"]), {"CL-0001", "CL-0002"})
         self.assertEqual(openpyxl.load_workbook(io.BytesIO(src))["Per Farm"]["A2"].value, "CL-0002")  # source intacte
 
+    def test_remplacer_par_le_ra(self):
+        src = _ocean()
+        an = cas.analyser(src, _ra())
+        t = an.parcelles.set_index("Ligne OCEAN")
+        self.assertTrue(t.at[5, "_remplacable"] and t.at[5, "_seulement_valeurs"])
+        self.assertFalse(t.at[2, "_remplacable"])               # superficie et GPS concordent déjà
+        out, _ = cas.rattacher(src, an, {5}, {5})
+        wb = openpyxl.load_workbook(io.BytesIO(out))
+        pa, pf = wb["Per Farm"], wb["Per Farmer"]
+        # Farmer Code, superficie, estimation (rendement 100 × 4 ha), longitude, latitude
+        self.assertEqual([pa["A5"].value, pa["C5"].value, pa["G5"].value, pa["H5"].value, pa["I5"].value],
+                         ["CL-0003", 4.0, 400.0, -9.0, 7.0])
+        # CL-0003 : CL-0009 _P1 (1 ha, 700 kg) + CL-0003 _P1 (4 ha, 400 kg)
+        self.assertEqual([pf["C4"].value, pf["F4"].value, pf["H4"].value], [5.0, 2, 1100.0])
+        an2 = cas.analyser(out, _ra())
+        self.assertNotIn(5, set(an2.parcelles["Ligne OCEAN"]))  # bien rattachée désormais
+        with self.assertRaises(ValueError):
+            cas.rattacher(src, an, set(), {2})
+
     def test_refuse_planteur_absent(self):
         src = _ocean()
         with self.assertRaises(ValueError):

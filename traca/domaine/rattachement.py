@@ -7,7 +7,11 @@ Règle validée : la parcelle est rattachée au planteur de son code plantation 
 - ses coordonnées concordent (± TOLERANCE_GPS degré) avec une unité de ce planteur dans le RA ;
 - ni la superficie ni les coordonnées ne concordent avec une unité du planteur actuel.
 Sinon la parcelle est « à vérifier » (motif donné). Genre et section de « Per farm » sont recopiés du planteur :
-ce ne sont pas des preuves. Les codes planteurs sont comparés à un format près (CL-0025 = CL_0025)."""
+ce ne sont pas des preuves. Les codes planteurs sont comparés à un format près (CL-0025 = CL_0025).
+
+Superficie ou GPS différents du RA : on peut, parcelle par parcelle, remplacer dans « Per farm » la superficie,
+la latitude et la longitude par celles de l'unité RA du planteur du code (celle dont la superficie est la plus
+proche) ; l'estimation devient rendement moyen × nouvelle superficie."""
 
 from __future__ import annotations
 
@@ -36,7 +40,7 @@ def producteur_du_code(code_plantation) -> str:
     return _SUFFIXE.sub("", str(code_plantation).strip()).strip()
 
 
-def _nombre(v) -> float | None:
+def nombre(v) -> float | None:
     try:
         x = float(v)
     except (TypeError, ValueError):
@@ -49,30 +53,45 @@ class Unite:
     superficie: float | None
     latitude: float | None
     longitude: float | None
+    identifiant: str = ""
 
 
 def unites_ra(planteurs: pd.Series, superficies: pd.Series, latitudes: pd.Series,
-              longitudes: pd.Series) -> dict[str, list[Unite]]:
+              longitudes: pd.Series, identifiants: pd.Series | None = None) -> dict[str, list[Unite]]:
     """{clé format du planteur: ses unités agricoles du RA}."""
     out: dict[str, list[Unite]] = {}
-    for p, s, la, lo in zip(planteurs, superficies, latitudes, longitudes):
+    ids = identifiants if identifiants is not None else [""] * len(planteurs)
+    for p, s, la, lo, i in zip(planteurs, superficies, latitudes, longitudes, ids):
         k = cle_format(p) if p is not None and not (isinstance(p, float) and math.isnan(p)) else ""
         if k:
-            out.setdefault(k, []).append(Unite(_nombre(s), _nombre(la), _nombre(lo)))
+            out.setdefault(k, []).append(Unite(nombre(s), nombre(la), nombre(lo),
+                                               "" if i is None or pd.isna(i) else str(i).strip()))
     return out
+
+
+def unite_la_plus_proche(unites: list[Unite] | None, superficie) -> Unite | None:
+    """Unité du RA dont la superficie est la plus proche de celle de la parcelle (la première si inconnue)."""
+    avec = [u for u in unites or [] if u.superficie is not None]
+    if not avec:
+        return None
+    s = nombre(superficie)
+    return avec[0] if s is None else min(avec, key=lambda u: abs(u.superficie - s))
 
 
 def _concorde(unites: list[Unite] | None, superficie, lat, lon) -> tuple[bool | None, bool | None]:
     """(superficie concorde, GPS concorde) avec au moins une unité ; None si on ne peut pas comparer."""
     if not unites:
         return None, None
-    s, la, lo = _nombre(superficie), _nombre(lat), _nombre(lon)
+    s, la, lo = nombre(superficie), nombre(lat), nombre(lon)
     sup = None if s is None else any(u.superficie is not None and abs(u.superficie - s) <= TOLERANCE_HA
                                      for u in unites)
     avec_gps = [u for u in unites if u.latitude is not None and u.longitude is not None]
     gps = None if la is None or lo is None or not avec_gps else any(
         math.hypot(u.latitude - la, u.longitude - lo) <= TOLERANCE_GPS for u in avec_gps)
     return sup, gps
+
+
+_VALEURS = {"superficie différente du RA", "GPS différent du RA"}
 
 
 def _oui_non(v: bool | None) -> str:
@@ -100,6 +119,7 @@ def classer(parcelles: pd.DataFrame, col_planteur: str, col_plantation: str, col
         sup, lat, lon = (r[c] if c else None for c in (col_superficie, col_lat, col_lon))
         sup_p, gps_p = _concorde(ra.get(k_pro), sup, lat, lon)
         sup_a, gps_a = _concorde(ra.get(k_act), sup, lat, lon)
+        unite = unite_la_plus_proche(ra.get(k_pro), sup)
         dans_pf = codes.get(k_pro, [])
         motifs = []
         if not dans_pf:
@@ -122,24 +142,32 @@ def classer(parcelles: pd.DataFrame, col_planteur: str, col_plantation: str, col
             "Code plantation": plantation,
             "Planteur actuel": actuel,
             "Planteur proposé": dans_pf[0] if len(dans_pf) == 1 else propose,
-            "Superficie (ha)": _nombre(sup),
+            "Superficie (ha)": nombre(sup),
             "RA proposé · superficie": _oui_non(sup_p),
             "RA proposé · GPS": _oui_non(gps_p),
             "RA actuel · superficie": _oui_non(sup_a),
             "RA actuel · GPS": _oui_non(gps_a),
+            "Unité RA": unite.identifiant if unite else "",
+            "RA · superficie": unite.superficie if unite else None,
+            "RA · latitude": unite.latitude if unite else None,
+            "RA · longitude": unite.longitude if unite else None,
             "_rattachable": len(dans_pf) == 1,
+            "_remplacable": unite is not None and (sup_p is False or gps_p is False),
+            # seul obstacle au rattachement : superficie ou GPS différents (remplacer par le RA le lève)
+            "_seulement_valeurs": bool(motifs) and all(m in _VALEURS for m in motifs),
         })
     return pd.DataFrame(lignes, columns=["Ligne OCEAN", "Décision", "Motif", "Code plantation", "Planteur actuel",
                                          "Planteur proposé", "Superficie (ha)", "RA proposé · superficie",
                                          "RA proposé · GPS", "RA actuel · superficie", "RA actuel · GPS",
-                                         "_rattachable"])
+                                         "Unité RA", "RA · superficie", "RA · latitude", "RA · longitude",
+                                         "_rattachable", "_remplacable", "_seulement_valeurs"])
 
 
 def totaux_planteur(parcelles: pd.DataFrame, col_superficie: str | None, col_estimation: str | None) -> dict:
     """Totaux d'un planteur à partir de ses parcelles (règles validées de la complétion) : surface, nombre,
     estimation, rendement = somme des estimations ÷ somme des surfaces."""
-    surf = [_nombre(v) or 0.0 for v in parcelles[col_superficie]] if col_superficie else []
-    est = [_nombre(v) or 0.0 for v in parcelles[col_estimation]] if col_estimation else []
+    surf = [nombre(v) or 0.0 for v in parcelles[col_superficie]] if col_superficie else []
+    est = [nombre(v) or 0.0 for v in parcelles[col_estimation]] if col_estimation else []
     s, e = round(sum(surf), 4), round(sum(est), 4)
     return {"surface": s, "nombre": len(parcelles), "estimation": e,
             "rendement": (sum(est) / sum(surf)) if surf and sum(surf) else 0.0}
