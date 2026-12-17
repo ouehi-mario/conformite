@@ -8,7 +8,9 @@ Dans la copie produite :
   estimation et rendement recalculés à partir de ses parcelles (0 s'il n'en a plus) ;
 - parcelles « remplacées par le RA » : superficie, latitude et longitude de « Per farm » = celles de l'unité RA
   du planteur du code ; estimation = rendement moyen × nouvelle superficie ; le polygone (wkt_geom) n'est pas
-  touché."""
+  touché ;
+- chaque cellule dont la valeur change est surlignée en orange et listée dans un onglet « Modifications »
+  (onglet, cellule, code, colonne, ancienne et nouvelle valeur, motif)."""
 
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ from traca.domaine import rattachement as regle
 from traca.domaine.conformite import cle_format
 from traca.domaine.entetes import synonymes
 from traca.infrastructure.excel.conformite import lire_onglets, trouver_colonne
+from traca.infrastructure.excel.marquage import ajouter_onglet, surligner
 from traca.infrastructure.excel.remplacement_cellules import remplacer_cellules
 
 RATTACHER, A_VERIFIER = regle.RATTACHER, regle.A_VERIFIER
@@ -151,6 +154,38 @@ def rattacher(ocean: bytes | str | Path, analyse: Analyse, lignes: set[int],
                 ligne[f"{col[c].strip()} avant"] = tp.at[lp, col[c]]
                 ligne[f"{col[c].strip()} après"] = t[cle]
         recap.append(ligne)
+    rattachees = {int(x) for x in choix["Ligne OCEAN"]}
+    colonnes_rattachement = {col[c] for c in ("parent", "genre", "section") if col[c]}
+    modifs, changees = [], {}
+    for onglet, origine, cellules, code in ((a.onglet_parcelles, a.plantations, cellules_pa, col["plantation"]),
+                                            (a.onglet_planteurs, tp, cellules_pf, col["code"])):
+        par_lettre = {get_column_letter(i + 1): c for i, c in enumerate(origine.columns)}
+        garde = {}
+        for ref, nouvelle in cellules.items():
+            lettre, ligne = ref.rstrip("0123456789"), int(ref[len(ref.rstrip("0123456789")):])
+            nom_col = par_lettre[lettre]
+            ancienne = origine.at[ligne, nom_col]
+            if _identiques(ancienne, nouvelle):
+                continue
+            garde[ref] = nouvelle
+            motif = ("Total recalculé" if onglet == a.onglet_planteurs else
+                     "Rattachement" if ligne in rattachees and nom_col in colonnes_rattachement else "Reprise du RA")
+            modifs.append([onglet, ref, ligne, origine.at[ligne, code], str(nom_col).strip(),
+                           None if pd.isna(ancienne) else ancienne, nouvelle, motif])
+        changees[onglet] = garde
     data = ocean if isinstance(ocean, bytes) else Path(ocean).read_bytes()
-    fichier = remplacer_cellules(data, {a.onglet_parcelles: cellules_pa, a.onglet_planteurs: cellules_pf})
+    fichier = remplacer_cellules(data, changees)
+    fichier = surligner(fichier, {o: set(c) for o, c in changees.items()})
+    if modifs:
+        fichier = ajouter_onglet(fichier, "Modifications",
+                                 [["Onglet", "Cellule", "Ligne", "Code", "Colonne", "Ancienne valeur",
+                                   "Nouvelle valeur", "Motif"]] + modifs,
+                                 largeurs=[14, 9, 8, 16, 24, 18, 18, 18])
     return fichier, pd.DataFrame(recap)
+
+
+def _identiques(ancienne, nouvelle) -> bool:
+    a, n = regle.nombre(ancienne), regle.nombre(nouvelle)
+    if a is not None and n is not None and not isinstance(ancienne, str):
+        return abs(a - n) <= 1e-9 * max(1.0, abs(a))
+    return (None if pd.isna(ancienne) else ancienne) == nouvelle

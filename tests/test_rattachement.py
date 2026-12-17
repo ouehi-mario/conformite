@@ -99,6 +99,21 @@ class TestRattachement(unittest.TestCase):
         with self.assertRaises(ValueError):
             cas.rattacher(src, an, set(), {2})
 
+    def test_surlignage_et_onglet_modifications(self):
+        src = _ocean()
+        out, _ = cas.rattacher(src, cas.analyser(src, _ra()), {2})
+        wb = openpyxl.load_workbook(io.BytesIO(out))
+        pa, pf = wb["Per Farm"], wb["Per Farmer"]
+        orange = lambda c: c.fill.fgColor.rgb == "FFFFC000"
+        self.assertTrue(orange(pa["A2"]) and orange(pa["D2"]) and orange(pf["C2"]))
+        self.assertFalse(orange(pa["A3"]) or orange(pa["B2"]))
+        self.assertFalse(orange(pf["C3"]))                     # total de CL-0002 inchangé (3 ha) : pas surligné
+        self.assertEqual(wb.sheetnames, ["Per Farmer", "Per Farm", "Modifications"])
+        m = list(wb["Modifications"].iter_rows(values_only=True))
+        self.assertEqual(m[0][:3], ("Onglet", "Cellule", "Ligne"))
+        self.assertIn(("Per Farm", "A2", 2, "CL-0001 _P1", "Farmer Code", "CL-0002", "CL-0001", "Rattachement"), m)
+        self.assertTrue(any(r[0] == "Per Farmer" and r[1] == "C2" and r[7] == "Total recalculé" for r in m))
+
     def test_refuse_planteur_absent(self):
         src = _ocean()
         with self.assertRaises(ValueError):

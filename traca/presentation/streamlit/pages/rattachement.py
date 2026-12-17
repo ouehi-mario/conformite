@@ -148,7 +148,8 @@ if not verif.empty:
 with st.container(key="carte-rat-export"):
     hb.entete_carte("Registre rattaché", "Copie du registre chargé · « Per farm » : Farmer Code, genre et section des "
                                          "parcelles cochées, valeurs reprises du RA · « Per farmer » : totaux "
-                                         "recalculés")
+                                         "recalculés · cellules modifiées en orange, détail dans l'onglet "
+                                         "« Modifications »")
     recap = pd.DataFrame()
     with st.container(horizontal=True):
         if choisies or remplacees:
@@ -164,8 +165,10 @@ with st.container(key="carte-rat-export"):
                     + " (Excel)", fichier,
                     f"{Path(nom).stem} - parcelles rattachées.xlsx", mime=XLSX, type="primary",
                     icon=":material/download:", on_click="ignore", key="rat_export",
-                    help="Seules les cellules modifiées changent ; les autres onglets, les formules et la mise en "
-                         "forme sont gardés. Le fichier chargé n'est pas modifié.")
+                    help="Seules les cellules modifiées changent : elles sont surlignées en orange, et l'onglet "
+                         "« Modifications » (ajouté à la fin) donne pour chacune l'ancienne et la nouvelle valeur et le "
+                         "motif. Les autres onglets, les formules et la mise en forme sont gardés. Le fichier chargé "
+                         "n'est pas modifié : chargez le fichier téléchargé pour voir le registre après rattachement.")
         liste = exporter_tableaux(None, [
             ("Parcelles mal rattachées", "Décision proposée pour chaque parcelle dont le code plantation désigne un "
              "autre planteur que son Farmer Code (« Ligne OCEAN » = ligne Excel de Per farm).",
