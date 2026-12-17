@@ -5,7 +5,7 @@ Le fichier choisi est gardé en mémoire de session : il reste chargé quand on 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -29,6 +29,7 @@ class Source:
     classeur: bytes | None  # octets du classeur OceanTrace (pour relire la feuille SUIVI), sinon None
     registre_nom: str = ""   # fichier [feuille] du registre
     livraisons_nom: str = "" # fichier(s) de livraison
+    plantations: dict = field(default_factory=dict)  # « Per farm » du registre : clé plantation → planteur
 
 
 @st.cache_data(show_spinner="Lecture du classeur…", max_entries=5)
@@ -54,6 +55,16 @@ def est_un_registre(data: bytes) -> bool:
 @st.cache_data(show_spinner="Lecture des fichiers de livraison…", max_entries=5)
 def charger_livraisons(liv_files: tuple[tuple[str, bytes], ...]):
     return sources.charger_livraisons(list(liv_files))
+
+
+@st.cache_data(show_spinner=False, max_entries=5)
+def plantations_du_registre(reg_data: bytes) -> dict[str, str]:
+    return sources.plantations_du_registre(reg_data)
+
+
+@st.cache_data(show_spinner=False, max_entries=10)
+def attribuer(liv: pd.DataFrame, plantations: dict[str, str]) -> pd.DataFrame:
+    return sources.attribuer(liv, plantations)
 
 
 @st.cache_data(show_spinner=False, max_entries=10)
@@ -237,7 +248,8 @@ def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
         reg = charger_registre(reg_imp[1], feuille)
         nom = f"{reg_imp[0]} [{feuille}]" + (f" + {len(liv_files)} fichier(s) de livraison" if liv_files else "")
         return Source(reg, liv, nom, None, f"{reg_imp[0]} [{feuille}]",
-                      f"{len(liv_files)} fichier(s)" if liv_files else "")
+                      f"{len(liv_files)} fichier(s)" if liv_files else "",
+                      plantations_du_registre(reg_imp[1]))
     except Exception as exc:  # noqa: BLE001 - st.stop / st.rerun ne sont pas des Exception : ils passent
         raise LectureImpossible(str(exc)) from exc
 
@@ -258,6 +270,19 @@ def _alertes_codes(liv: pd.DataFrame, sans_code: list[dict]) -> None:
                 "Poids (kg)": st.column_config.NumberColumn(format="%.0f")})
     deduits = liv[liv["code_deduit"]] if "code_deduit" in liv else liv.iloc[0:0]
     corriges = liv[liv["code_rapproche"] != ""] if "code_rapproche" in liv else liv.iloc[0:0]
+    per_farm = liv[liv["code_per_farm"] != ""] if "code_per_farm" in liv else liv.iloc[0:0]
+    if len(per_farm):
+        with st.expander(f"{len(per_farm)} ligne(s) de livraison attribuée(s) au planteur de leur code plantation "
+                         f"dans « Per farm » ({per_farm['code_per_farm'].nunique()} Farmer_ID livré(s) corrigé(s))",
+                         icon=":material/swap_horiz:"):
+            st.caption("Le planteur d'une livraison est celui que l'onglet « Per farm » du registre chargé donne pour "
+                       "son code plantation (Farm_ID). Le Farmer_ID écrit dans la livraison reste visible ci-dessous "
+                       "et dans « CODE PLANTEUR LIVRAISON ».")
+            st.dataframe(pd.DataFrame({
+                "Farmer_ID livré": per_farm["farmer_id_brut"], "Code plantation": per_farm["farm_id_brut"],
+                "Planteur dans Per farm": per_farm["farmer_id"], "Lot": per_farm["lot"],
+                "Poids (kg)": per_farm["poids"], "Fichier": per_farm["fichier"]}),
+                hide_index=True, column_config={"Poids (kg)": st.column_config.NumberColumn(format="%.0f")})
     if len(deduits) or len(corriges):
         titre = []
         if len(deduits):
@@ -344,7 +369,8 @@ def choisir_source(registre_requis: bool = True, livraisons_requises: bool = Tru
         st.stop()
 
     sans_code = list(src.liv.attrs.get("sans_code", []))
-    src.liv = rapprocher(src.reg, src.liv)
+    # 1. planteur = celui du code plantation dans « Per farm » du registre ; 2. codes écrits autrement
+    src.liv = rapprocher(src.reg, attribuer(src.liv, src.plantations))
     src.liv.attrs["sans_code"] = sans_code
     reg, liv = src.reg, src.liv
     _alertes_codes(liv, sans_code)

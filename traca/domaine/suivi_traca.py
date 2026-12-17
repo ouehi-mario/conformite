@@ -76,17 +76,23 @@ CTRL_OK = "OK"
 CTRL_ABSENT = "ABSENT DU REGISTRE"
 CTRL_SANS_REG = "Registre non chargé"
 CTRL_ECRIT = "Écrit autrement au registre"
+CTRL_PER_FARM = "Corrigé par Per farm"
 
 
-def controle_code(code: str, livre: bool, in_reg: set, reg_brut: set, variantes, code_registre: str) -> str:
+def controle_code(code: str, livre: bool, in_reg: set, reg_brut: set, variantes, code_registre: str,
+                  per_farm=None) -> str:
     """Le CODE PLANTEUR LIVRAISON figure-t-il dans les CODE PLANTEUR du registre ?
-    « » si le planteur n'a pas livré (rien à contrôler)."""
+    « » si le planteur n'a pas livré (rien à contrôler). per_farm : {code retenu: Farmer_ID livrés remplacés
+    par le planteur de leur code plantation dans « Per farm »}."""
     if not livre:
         return ""
     if not in_reg:
         return CTRL_SANS_REG
     if code not in in_reg:
         return CTRL_ABSENT
+    livres = (per_farm or {}).get(code)
+    if livres:
+        return f"{CTRL_PER_FARM} : {', '.join(livres)} → {code_registre}"
     ecrits = variantes.get(code, []) if hasattr(variantes, "get") else []
     autres = [v for v in ecrits if v not in reg_brut]
     if autres:
@@ -128,6 +134,10 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
     brut_col = "farmer_id_brut" if "farmer_id_brut" in liv else "farmer_id"
     variantes = liv.groupby("farmer_id")[brut_col].agg(lambda s: sorted({str(x) for x in s if str(x)}))
     reg_brut = {str(x) for x in reg_u.get("code_brut", reg_u["code"])} if len(reg_u) else set()
+    per_farm = {}
+    if "code_per_farm" in liv:
+        corr = liv[liv["code_per_farm"] != ""]
+        per_farm = corr.groupby("farmer_id")[brut_col].agg(lambda s: sorted({str(x) for x in s if str(x)})).to_dict()
     incoh_mask = pd.Series([plantation_incoherente(f, c) for f, c in zip(liv["farm_id"], liv["farmer_id"])],
                            index=liv.index, dtype=bool)
     incoh_codes = set(liv.loc[incoh_mask, "farmer_id"])
@@ -197,7 +207,7 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
             obs = ""
         row["OBSERVATION"] = obs
         row[CONTROLE_COL] = controle_code(code, livre, in_reg, reg_brut, variantes,
-                                          r["code_brut"] if r is not None else "")
+                                          r["code_brut"] if r is not None else "", per_farm)
         row["NOTE"] = layout.notes.get(code, "Ajouté (producteur manquant)" if code in ajoutes else "")
         row.update(lot_vals)
         rows.append(row)

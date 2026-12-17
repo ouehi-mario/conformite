@@ -95,6 +95,32 @@ def prepare_livraison(df: pd.DataFrame) -> pd.DataFrame:
     return liv
 
 
+def plantations_par_cle(codes_plantation, codes_planteur) -> dict[str, str]:
+    """{clé du code plantation: code planteur} d'après « Per farm » du registre. Une plantation écrite
+    plusieurs fois avec des planteurs différents est ignorée (cas ambigu)."""
+    vus: dict[str, set] = defaultdict(set)
+    for plantation, planteur in zip(codes_plantation, codes_planteur):
+        k, c = cle_code(plantation), clean_code(planteur)
+        if k and c:
+            vus[k].add(c)
+    return {k: next(iter(c)) for k, c in vus.items() if len(c) == 1}
+
+
+def attribuer_par_plantation(liv: pd.DataFrame, plantations: dict[str, str]) -> pd.DataFrame:
+    """Le planteur d'une livraison est celui de son code plantation (Farm_ID) dans « Per farm » du registre
+    chargé : quand il diffère du Farmer_ID livré, il le remplace. Le code livré d'origine est gardé dans
+    « code_per_farm » (et « farmer_id_brut ») ; une plantation absente de « Per farm » ne change rien."""
+    liv = liv.copy()
+    liv["code_per_farm"] = ""
+    if not plantations or liv.empty:
+        return liv
+    retenus = liv["farm_id"].map(lambda f: plantations.get(cle_code(f), ""))
+    m = (retenus != "") & (retenus != liv["farmer_id"])
+    liv.loc[m, "code_per_farm"] = liv.loc[m, "farmer_id"]
+    liv.loc[m, "farmer_id"] = retenus[m]
+    return liv
+
+
 def rapprocher_codes(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     """Codes livrés absents du registre mais identiques à un code du registre à un espace, un tiret
     ou un zéro près : remplacés par le code du registre (et le préfixe du code plantation aussi).

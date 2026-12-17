@@ -99,6 +99,7 @@ Les règles détaillées sont décrites en tête des modules `traca/domaine/conf
 - Registre : registre OCEAN (onglet « Per farmer », en-têtes français ou anglais) ou son fichier propre. Le registre déjà chargé sur la page Conformité ou Compléter peut être repris directement. Si l'onglet par planteur n'a pas de surfaces, elles viennent de l'onglet par plantation.
 - Dates : date Excel, numéro de série Excel, texte jj/mm/aaaa ou aaaa-mm-jj. Poids : « 1 234,5 » accepté ; un poids illisible est signalé (« Poids illisible »).
 - Codes : un code numérique garde son écriture (123, pas 123.0). Farmer_ID vide : déduit du code plantation (« YEYAFT 0451-P1 » → YEYAFT 0451). Un code écrit autrement qu'au registre est rapproché à un format près (espaces, tirets, zéros de tête), bloc par bloc : « ECA0008-1 » n'est pas rapproché d'ECA0081.
+- Livraisons (toutes les pages) : si le registre chargé a un onglet « Per farm », le planteur d'une livraison est celui que « Per farm » donne pour son code plantation (Farm_ID) ; le Farmer_ID livré reste affiché (« CODE PLANTEUR LIVRAISON », contrôle « Corrigé par Per farm »).
 - SUIVI TRACA : estimation = « Estimation » du registre (sinon surface × rendement moyen) ; « Dépassement » à partir de 70 % livré ; « Livré sans estimation » si le planteur livre sans estimation ; un Farm_ID vide n'est pas « incohérent ».
 
 ## Déploiement sur Streamlit Community Cloud

@@ -113,6 +113,7 @@ if signale.any():
     a_signaler = table[signale]
     absents = a_signaler[a_signaler[CTRL] == stt.CTRL_ABSENT]
     ecrits = a_signaler[a_signaler[CTRL].str.startswith(stt.CTRL_ECRIT)]
+    per_farm = a_signaler[a_signaler[CTRL].str.startswith(stt.CTRL_PER_FARM)]
     morceaux = []
     if len(absents):
         liste = ", ".join(absents["CODE PLANTEUR LIVRAISON"].head(15))
@@ -120,6 +121,9 @@ if signale.any():
                         + (" …" if len(absents) > 15 else ""))
     if len(ecrits):
         morceaux.append(f"**{len(ecrits)} code(s) écrit(s) autrement qu'au registre** (majuscules/minuscules)")
+    if len(per_farm):
+        morceaux.append(f"**{len(per_farm)} planteur(s) retrouvé(s) par le code plantation dans « Per farm »** : le "
+                        "Farmer_ID livré était un autre code (corrigé dans le suivi)")
     if (a_signaler[CTRL] == stt.CTRL_SANS_REG).any():
         morceaux.append("Registre non chargé : impossible de vérifier les codes planteur de livraison.")
     st.warning("  \n".join(morceaux) + "  \nFiltrez « Contrôle code livraison » sur « À signaler » pour les voir.",

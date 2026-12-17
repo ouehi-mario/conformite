@@ -6,10 +6,13 @@ from pathlib import Path
 
 import pandas as pd
 
-from traca.domaine.livraisons import prepare_livraison, rapprocher_codes
+from traca.domaine.entetes import synonymes
+from traca.domaine.livraisons import (attribuer_par_plantation, plantations_par_cle, prepare_livraison,
+                                      rapprocher_codes)
 from traca.domaine.registre import prepare_registre
 from traca.infrastructure import fichiers
 from traca.infrastructure.excel import lecture
+from traca.infrastructure.excel.conformite import lire_onglets, trouver_colonne
 
 
 def charger_oceantrace(data: bytes) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -47,6 +50,23 @@ def registre_vide() -> pd.DataFrame:
 
 def livraisons_vides() -> pd.DataFrame:
     return prepare_livraison(pd.DataFrame())
+
+
+def plantations_du_registre(data: bytes) -> dict[str, str]:
+    """{clé du code plantation: code planteur} lus dans l'onglet « Per farm » du classeur du registre ;
+    {} s'il n'a pas cet onglet ou pas les colonnes Code Plantation / Code Producteur."""
+    try:
+        f = lire_onglets(data, {"Per farm": 1})["Per farm"].tableau
+        plantation = trouver_colonne(f.columns, *synonymes("Code Plantation"))
+        planteur = trouver_colonne(f.columns, *synonymes("Code Producteur"))
+    except (ValueError, KeyError):
+        return {}
+    return plantations_par_cle(f[plantation], f[planteur])
+
+
+def attribuer(liv: pd.DataFrame, plantations: dict[str, str]) -> pd.DataFrame:
+    """Planteur de chaque livraison = celui de son code plantation dans « Per farm » (s'il y figure)."""
+    return attribuer_par_plantation(liv, plantations)
 
 
 def rapprocher(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
