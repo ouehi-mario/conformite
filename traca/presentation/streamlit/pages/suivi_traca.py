@@ -5,11 +5,12 @@ import re
 import pandas as pd
 import streamlit as st
 
-from traca.application import suivi as cas_suivi, suivi_traca as cas_traca
+from traca.application import suivi_traca as cas_traca
 from traca.domaine import suivi_traca as stt
 from traca.domaine.codes import clean_code
 from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
-from traca.presentation.streamlit.format import fmt
+from traca.presentation.streamlit import calculs
+from traca.presentation.streamlit.format import fmt, pct
 from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.source import Accueil, choisir_source
 COL_RE = re.compile(r"^Ch\.(\d+) · (.+) · (NBRE SACS|N° BA)$")
@@ -25,9 +26,7 @@ def construire(reg: pd.DataFrame, liv: pd.DataFrame, lots: tuple, notes: tuple, 
     return cas_traca.construire(reg, liv, lots, notes, ajouter)
 
 
-@st.cache_data(show_spinner=False, max_entries=10)
-def verifier(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
-    return cas_suivi.controler_livreurs(reg, liv)
+verifier = calculs.controle_livreurs  # cache partagé avec l'accueil
 
 
 def on_edit():
@@ -139,24 +138,27 @@ if ind["ajoutes"]:
     st.caption(f"{len(ind['ajoutes'])} producteur(s) ajouté(s) en bas du suivi : {', '.join(ind['ajoutes'])}")
 
 def jauge(taux: float) -> dict:
-    """Jauge ECharts du % LIV : zone normale jusqu'au seuil de dépassement (SEUIL), rouge au-delà."""
-    pct = round(float(taux) * 100, 1)
-    maxi = max(100, int(pct // 10 + 1) * 10)  # au-delà de 100 % (livré plus que l'estimation)
+    """Jauge ECharts du % LIV : vert sous le seuil d'alerte (SEUIL, 70 %), orange jusqu'à 100 %,
+    rouge au-delà (livré plus que l'estimation)."""
+    valeur = round(float(taux) * 100, 1)
+    maxi = max(100, int(valeur // 10 + 1) * 10)  # l'échelle s'allonge au-delà de 100 %
+    couleur = ui.VERT if valeur < stt.SEUIL * 100 else (ui.ORANGE if valeur <= 100 else ui.ROUGE)
     return {
         "series": [{
             "type": "gauge", "min": 0, "max": maxi, "radius": "95%", "center": ["50%", "58%"],
             "startAngle": 200, "endAngle": -20, "splitNumber": 5,
             "progress": {"show": True, "width": 14},
-            "axisLine": {"lineStyle": {"width": 14, "color": [
-                [stt.SEUIL * 100 / maxi, "#D5F0E0"], [1, "#FBD5D6"]]}},  # zones : vert pâle / rouge pâle
-            "itemStyle": {"color": ui.ROUGE if pct >= stt.SEUIL * 100 else ui.VERT},
+            "axisLine": {"lineStyle": {"width": 14, "color": [  # zones : vert / orange / rouge pâles
+                [stt.SEUIL * 100 / maxi, "#E3F1E4"], [100 / maxi, "#FCEBD0"], [1, "#F8DADA"]]}},
+            "itemStyle": {"color": couleur},
             "pointer": {"show": False}, "axisTick": {"show": False},
             "splitLine": {"length": 6, "lineStyle": {"width": 1, "color": "#9A9EB5"}},
-            "axisLabel": {"distance": 18, "fontSize": 10, "color": "#9A9EB5", "formatter": "{value}%"},
+            "axisLabel": {"distance": 18, "fontSize": 10, "color": "#9A9EB5", "formatter": "{value} %"},
             "title": {"offsetCenter": [0, "38%"], "fontSize": 12, "color": "#5B6080"},
-            "detail": {"valueAnimation": True, "offsetCenter": [0, "0%"], "fontSize": 26, "fontWeight": 600,
-                       "formatter": "{value}%", "color": "#3A3F63"},
-            "data": [{"value": pct, "name": "% LIV"}],
+            # valeur écrite à la française (« 71,4 % ») : texte fixe plutôt que le gabarit {value}
+            "detail": {"offsetCenter": [0, "0%"], "fontSize": 26, "fontWeight": 600,
+                       "formatter": pct(taux), "color": "#1F2A44"},
+            "data": [{"value": valeur, "name": "% LIV"}],
         }]
     }
 
@@ -164,8 +166,8 @@ def jauge(taux: float) -> dict:
 col_ind, col_jauge = st.columns([5, 2], vertical_alignment="center")
 with col_jauge, st.container(border=True):
     st.echarts_chart(jauge(tot["% LIV"]), height=190, key="traca_jauge_liv",
-                     alt=f"Jauge du pourcentage livré : {tot['% LIV']:.1%} de l'estimation")
-    st.caption(f"Livré / estimation · dépassement à partir de {stt.SEUIL:.0%}")
+                     alt=f"Jauge du pourcentage livré : {pct(tot['% LIV'])} de l'estimation")
+    st.caption(f"Livré / estimation · :orange[alerte à partir de {pct(stt.SEUIL, 0)}] · :red[rouge au-delà de 100 %]")
 with col_ind, st.container(horizontal=True):
     st.metric("Surface cacao (ha)", fmt(tot["Sup. cacao (Ha)"], 2), border=True)
     st.metric("Estimation (kg)", fmt(tot["Estimation (Kg)"]), border=True)
@@ -251,7 +253,7 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
         "RESTE A LIVRER (Kg)": st.column_config.NumberColumn(format="%.0f"),
         "% LIV": st.column_config.ProgressColumn(
             "% LIV", format="percent", min_value=0.0, max_value=1.0, color="green",
-            help=f"LIV TOTAL ÷ Estimation · « Dépassement » à partir de {stt.SEUIL:.0%} · la barre est pleine à "
+            help=f"LIV TOTAL ÷ Estimation · alerte orange à partir de {pct(stt.SEUIL, 0)}, rouge au-delà de 100 % · la barre est pleine à "
                  "100 %, le pourcentage affiché peut dépasser 100 %."),
         "NBRE SACS TOTAL": st.column_config.NumberColumn(format="%d",
                                                          help="Somme des NBRE SACS des chargements"),
@@ -270,7 +272,9 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
     def couleurs(df: pd.DataFrame) -> pd.DataFrame:
         """Mises en forme conditionnelles de la feuille."""
         styles = pd.DataFrame("", index=df.index, columns=df.columns)
-        styles.loc[df["% LIV"] >= stt.SEUIL, "% LIV"] = "color: #C00000; font-weight: bold"
+        # % LIV : orange à partir du seuil d'alerte (70 %), rouge au-delà de 100 %
+        styles.loc[df["% LIV"] >= stt.SEUIL, "% LIV"] = f"color: {ui.ORANGE}; font-weight: bold"
+        styles.loc[df["% LIV"] > 1, "% LIV"] = f"color: {ui.ROUGE}; font-weight: bold"
         alerte = df["OBSERVATION"].str.startswith("⚠️")
         styles.loc[alerte, "OBSERVATION"] = "background-color: #FFEB9C; color: #9C5700"
         for c in ("CODE PLANTATION (Livraison)", "CODE PLANTEUR LIVRAISON"):
@@ -280,7 +284,7 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
             mauvais = df[CTRL].str.startswith("🔴")
             styles.loc[mauvais, CTRL] = rouge
             styles.loc[mauvais, "CODE PLANTEUR LIVRAISON"] = rouge
-            styles.loc[df[CTRL].str.startswith("✅"), CTRL] = "color: #2E7D32"
+            styles.loc[df[CTRL].str.startswith("✅"), CTRL] = f"color: {ui.VERT}"
         return styles
 
 
@@ -305,7 +309,7 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
     if avec_couleurs:
         pd.set_option("styler.render.max_elements", max(262_144, affiche.size + 1))
     else:
-        st.caption(f"Tableau volumineux ({affiche.size:,} cellules) : affiché sans couleurs pour aller plus vite. "
+        st.caption(f"Tableau volumineux ({fmt(affiche.size)} cellules) : affiché sans couleurs pour aller plus vite. "
                    .replace(",", " ")
                    + "Choisissez quelques « Chargements affichés » ou filtrez les lignes pour retrouver les couleurs.")
     st.data_editor(

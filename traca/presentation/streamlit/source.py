@@ -13,6 +13,7 @@ import streamlit as st
 
 from traca.application import sources
 from traca.presentation.streamlit import ui
+from traca.presentation.streamlit.format import fmt
 from traca.presentation.streamlit.feuilles import noms_courts
 
 
@@ -127,7 +128,8 @@ def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
             else:
                 locaux = sources.classeurs_du_poste()
                 if not locaux:
-                    st.info("Importez le classeur OceanTrace (feuilles « Registre » et « Livraison »).")
+                    st.info("Importez le classeur OceanTrace (feuilles « Registre » et « Livraison »).",
+                            icon=":material/upload_file:")
                     st.stop()
                 options = [str(p) for p in locaux]
                 prec = ss.get("_src_local")
@@ -178,9 +180,12 @@ def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
                              key="src_liv_retirer"):
                     ss.pop("src_liv_import", None)
                     st.rerun()
-        dossier = st.text_input("…ou dossier des fichiers de livraison sur le poste (valider avec Entrée)",
-                                value=ss.get("_src_dossier", ""),
-                                placeholder=r"C:\...\SOCAMEA FICHE EXPORT\OCEAN", key="src_dossier")
+        if sources.poste_local():  # dossier du poste : en local seulement (pas sur Streamlit Cloud)
+            dossier = st.text_input("…ou dossier des fichiers de livraison sur le poste (valider avec Entrée)",
+                                    value=ss.get("_src_dossier", ""),
+                                    placeholder=r"C:\...\SOCAMEA FICHE EXPORT\OCEAN", key="src_dossier")
+        else:
+            dossier = ""
         ss["_src_dossier"] = dossier
         liv_files = list(ss.get("src_liv_import", ()))
         dossier = dossier.strip().strip('"')
@@ -237,8 +242,7 @@ def _bloc_source(registre_requis: bool, livraisons_requises: bool) -> Source:
         raise LectureImpossible(str(exc)) from exc
 
 
-def _fmt(n, dec=0) -> str:
-    return f"{n:,.{dec}f}".replace(",", " ")
+_fmt = fmt
 
 
 def _alertes_codes(liv: pd.DataFrame, sans_code: list[dict]) -> None:
@@ -358,6 +362,7 @@ def choisir_source(registre_requis: bool = True, livraisons_requises: bool = Tru
     else:
         morceaux.append("**Livraisons** : aucune")
     st.caption("Données utilisées — " + "  |  ".join(morceaux))
+    ss["src_donnees"] = src  # pour la synthèse de la page d'accueil
     ss["src_resume"] = (src.registre_nom or "sans registre") + (
         f" + {src.livraisons_nom} de livraison" if src.livraisons_nom else "")
     return src

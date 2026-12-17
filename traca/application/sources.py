@@ -54,6 +54,11 @@ def rapprocher(reg: pd.DataFrame, liv: pd.DataFrame) -> pd.DataFrame:
     return rapprocher_codes(reg, liv)
 
 
+def poste_local() -> bool:
+    """Faux sur Streamlit Community Cloud : seuls les imports sont proposés."""
+    return fichiers.poste_local()
+
+
 def classeurs_du_poste() -> list[Path]:
     return fichiers.classeurs_oceantrace()
 
@@ -63,7 +68,7 @@ def lire_fichier(chemin: str | Path) -> bytes:
 
 
 def livraisons_du_dossier(dossier: str | Path) -> list[tuple[str, bytes]] | None:
-    """Fichiers Excel d'un dossier de livraisons ; None si le dossier n'existe pas."""
-    if not Path(dossier).is_dir():
+    """Fichiers Excel d'un dossier de livraisons ; None si le dossier n'existe pas (ou hors poste)."""
+    if not fichiers.poste_local() or not Path(dossier).is_dir():
         return None
     return fichiers.lire_fichiers(fichiers.fichiers_excel(Path(dossier)))

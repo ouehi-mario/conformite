@@ -1,3 +1,8 @@
+[client]
+# Masque le bouton « Deploy » et les options développeur du menu (le bouton « Actualiser » de la barre
+# latérale remplace « Clear cache »).
+toolbarMode = "viewer"
+
 [server]
 # Sert le dossier static/ (logo, chien animé) à l'adresse app/static/...
 enableStaticServing = true
@@ -6,32 +11,32 @@ enableStaticServing = true
 # Thème clair inspiré du modèle de tableau de bord : fond gris très clair, cartes blanches,
 # accent rose, dégradés rose / violet / bleu / orange.
 base = "light"
-primaryColor = "#EC4B85"
-backgroundColor = "#F5F6FA"
+primaryColor = "#EC4899"
+backgroundColor = "#F7F8FA"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#3A3F63"
-borderColor = "#E6E8F0"
-linkColor = "#8E5BD8"
+borderColor = "#E5E7EB"
+linkColor = "#A855F7"
 font = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
 baseFontSize = 14
-baseRadius = "6px"
+baseRadius = "8px"
 showWidgetBorder = true
 showSidebarBorder = true
-# Rose (primaryColor) : réservé aux boutons et aux commandes. Statuts : vert = conforme, orange = à vérifier,
+# Rose (primaryColor, dégradé #EC4899 -> #A855F7 dans habillage.CSS) : réservé aux boutons et aux commandes. Statuts : vert = conforme, orange = à vérifier,
 # rouge = anomalie grave. Ces couleurs servent aux alertes, aux indicateurs, aux barres et à la jauge
 # (mêmes valeurs dans traca/presentation/streamlit/ui.py : VERT, ORANGE, ROUGE).
-greenColor = "#2FA866"
-orangeColor = "#F08C2E"
-redColor = "#E5484D"
-yellowColor = "#F5A524"   # avertissements (st.warning) : proche de l orange « à vérifier »
+greenColor = "#2E7D32"
+orangeColor = "#E08A00"
+redColor = "#C62828"
+yellowColor = "#E08A00"   # avertissements (st.warning) : proche de l orange « à vérifier »
 blueColor = "#45B8EE"
-violetColor = "#8E5BD8"
+violetColor = "#A855F7"
 grayColor = "#8A8FA8"
-chartCategoricalColors = ["#EC4B85", "#8E5BD8", "#FDA43A", "#45B8EE", "#3DD06C", "#F7704F", "#2F3A4D"]
-dataframeHeaderBackgroundColor = "#2F3A4D"
+chartCategoricalColors = ["#EC4899", "#A855F7", "#FDA43A", "#45B8EE", "#3DD06C", "#F7704F", "#2F3A4D"]
+dataframeHeaderBackgroundColor = "#1F2A44"
 dataframeHeaderTextColor = "#FFFFFF"
 
 [theme.sidebar]
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F5F6FA"
+backgroundColor = "#FBFBFC"
+secondaryBackgroundColor = "#EEF1F6"
 textColor = "#5B6080"

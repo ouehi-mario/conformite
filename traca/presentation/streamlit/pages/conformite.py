@@ -11,10 +11,11 @@ import streamlit as st
 from traca.application import conformite as cas
 from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT,
                                       FORMAT_DIFFERENT, TROUVE)
+from traca.presentation.streamlit import calculs
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier, pour_affichage
-from traca.presentation.streamlit.format import fmt
+from traca.presentation.streamlit.format import fmt, pct
 
 # Clés de session : le fichier Fairtrade est partagé avec la page « Registre Fairtrade ».
 CLES = {"OCEAN": "conf_ocean", "RA": "conf_ra", "FT": "fairtrade"}
@@ -25,10 +26,7 @@ AIDES = {"OCEAN": "Importez le registre OCEAN (onglets « Per farmer » et « Pe
 ORDRE_TYPES = [A_ABSENT, A_FORMAT, A_DOUBLON, A_SUSPECT, A_REF_SEUL]
 
 
-@st.cache_data(show_spinner="Comparaison des codes…", max_entries=5)
-def calculer(fichiers: tuple, verifications: tuple) -> cas.Resultat:
-    """fichiers : ((source, nom, octets), …)."""
-    return cas.controler({s: d for s, _, d in fichiers}, {s: n for s, n, _ in fichiers}, list(verifications))
+calculer = calculs.conformite  # cache partagé avec la synthèse de la page d'accueil
 
 
 st.caption("Chaque code planteur et plantation du registre OCEAN est recherché dans les référentiels RA et/ou "
@@ -91,7 +89,7 @@ with st.container(horizontal=True):
         s = res.comparaisons[v.nom].synthese
         absents = s["Absents du référentiel"]
         couleur = ui.couleur_taux(1 - absents / max(s["Codes OCEAN distincts"], 1))
-        st.metric(v.libelle, f"{s['Taux de conformité']:.1%}", border=True,
+        st.metric(v.libelle, pct(s['Taux de conformité']), border=True,
                   delta="aucun absent" if not absents else f"{fmt(absents)} absent(s)",
                   delta_color=couleur, delta_arrow="off",
                   help=f"Taux de conformité : {fmt(s['Trouvés'])} code(s) OCEAN trouvé(s) sur "

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, Comparaison, cle_exacte,
+from traca.domaine.conformite import (A_ABSENT, A_DOUBLON, A_FORMAT, A_REF_SEUL, A_SUSPECT, ABSENT, Comparaison,
+                                      cle_exacte,
                                       codes_absents, comparer, comparer_nombres, planteurs_absents,
                                       retraits_registre)
 from traca.domaine.entetes import synonymes
@@ -281,6 +282,36 @@ def exporter(res: Resultat, cible: str | Path | None = None) -> Path | bytes:
         synthese = pd.DataFrame([{"Vérification": "RA-Nb unités par planteur",
                                   "Planteurs avec écart du nb d'unités (RA)": len(res.ecarts_unites)}])
     return exporter_conformite(cible, synthese, onglets, res.sources)
+
+
+@dataclass
+class PlanteursConformes:
+    """Planteurs OCEAN trouvés (exactement ou à un format près) dans tous les référentiels contrôlés."""
+    conformes: int
+    total: int
+    par_referentiel: dict[str, tuple[int, int]]   # {"RA": (trouvés, total), "FT": (…)}
+    a_verifier: int                               # codes (planteurs et plantations) trouvés à un format près
+
+
+def planteurs_conformes(res: Resultat) -> PlanteursConformes:
+    """Résumé de la page d'accueil, calculé à partir du résultat du contrôle."""
+    absents: set[str] = set()
+    tous: set[str] = set()
+    par_ref: dict[str, tuple[int, int]] = {}
+    a_verifier = 0
+    for v in res.verifications:
+        if v.nombres:
+            continue
+        comp = res.comparaisons[v.nom]
+        a_verifier += int(comp.synthese.get("Trouvés à un format près", 0))
+        if v.ocean != OC_PLANTEURS:
+            continue
+        codes = comp.statuts["Code OCEAN"].map(cle_exacte)
+        manquants = set(codes[comp.statuts["Statut"] == ABSENT])
+        tous |= set(codes)
+        absents |= manquants
+        par_ref[v.referentiel] = (codes.nunique() - len(manquants), codes.nunique())
+    return PlanteursConformes(len(tous - absents), len(tous), par_ref, a_verifier)
 
 
 if __name__ == "__main__":

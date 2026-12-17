@@ -6,7 +6,7 @@ import streamlit as st
 from traca.application import suivi as cas
 from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
 from traca.presentation.streamlit import habillage as hb
-from traca.presentation.streamlit.format import fmt
+from traca.presentation.streamlit.format import fmt, pct
 from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.source import Accueil, choisir_source
 
@@ -52,7 +52,7 @@ dans_lots = " dans les lots sélectionnés" if lots else ""
 with st.container(horizontal=True):
     st.metric("Producteurs livreurs", fmt(len(controle)), border=True, chart_data=par_lot["Producteurs"].tolist(),
               help=f"{len(par_lot)} lot(s) · courbe : producteurs par lot")
-    st.metric("Au registre", f"{len(au) / len(controle):.1%}" if len(controle) else "—", border=True,
+    st.metric("Au registre", pct(len(au) / len(controle)) if len(controle) else "—", border=True,
               delta=f"{fmt(len(au))} sur {fmt(len(controle))}", delta_color="gray", delta_arrow="off",
               chart_data=(1 - par_lot["Part hors registre"].fillna(0)).tolist(),
               help="Part des producteurs livreurs présents dans le registre · courbe : part par lot")
@@ -60,16 +60,16 @@ with st.container(horizontal=True):
                          ko=f"{fmt(len(avec_sugg))} avec suggestion",
                          help="Producteurs qui ont livré sans figurer dans le registre")
     ui.indicateur_alerte("Poids hors registre", int(poids_hors), valeur=f"{fmt(poids_hors)} kg", grave=True,
-                         ko=f"{poids_hors / poids_total:.1%} du livré" if poids_total else "à vérifier",
+                         ko=f"{pct(poids_hors / poids_total)} du livré" if poids_total else "à vérifier",
                          help="Poids livré par des producteurs absents du registre")
     ui.indicateur_alerte("Planteurs sans livraison", len(sans), ok="tous ont livré",
-                         ko=f"{len(sans) / nb_reg:.1%} du registre" if nb_reg else "à vérifier",
+                         ko=f"{pct(len(sans) / nb_reg)} du registre" if nb_reg else "à vérifier",
                          help="Planteurs du registre qui n'ont pas livré" + dans_lots)
 
 # ------------------------------------------------------------------ verdict
 if len(hors):
     st.error(f"**{fmt(len(hors))} producteur(s)** ont livré **{fmt(poids_hors)} kg** sans figurer dans le "
-             + (f"registre ({poids_hors / poids_total:.1%} du poids livré). " if poids_total else "registre. ")
+             + (f"registre ({pct(poids_hors / poids_total)} du poids livré). " if poids_total else "registre. ")
              + (f"Pour {fmt(len(avec_sugg))} d'entre eux, un code du registre est suggéré (plantation "
                 "connue ou code très proche) : vérifiez la saisie."
                 if len(avec_sugg) else
@@ -89,7 +89,7 @@ else:
                title="Aucun livreur hors registre", icon=":material/how_to_reg:")
 
 if len(sans):
-    st.info(f"**{fmt(len(sans))} planteur(s) du registre** sur {fmt(nb_reg)} ({len(sans) / nb_reg:.1%}) "
+    st.info(f"**{fmt(len(sans))} planteur(s) du registre** sur {fmt(nb_reg)} ({pct(len(sans) / nb_reg)}) "
             f"n'ont pas livré{dans_lots} — estimation non livrée : "
             f"**{fmt(sans['Estimation (kg)'].sum())} kg**. Voir « Planteurs du registre sans livraison » "
             "plus bas.", icon=":material/person_cancel:")

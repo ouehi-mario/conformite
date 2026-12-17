@@ -21,12 +21,41 @@ CSS = """
 /* ---------- cartes blanches (conteneurs st.container(key="carte-…")) ---------- */
 [class*="st-key-carte"] {
     background: #FFFFFF;
-    border-radius: 6px;
-    box-shadow: 0 2px 10px rgba(58, 63, 99, 0.06);
-    padding: 1.3rem 1.5rem;
+    border: 1px solid #E5E7EB;
+    border-radius: 12px;
+    box-shadow: 0 1px 4px rgba(31, 42, 68, 0.04);
+    padding: 20px;
 }
-.lec-titre-carte { font-weight: 600; font-size: 0.95rem; color: #3A3F63; margin: 0; }
-.lec-sous-titre { font-size: 0.78rem; color: #9A9EB5; margin: 0.1rem 0 0 0; }
+.lec-titre-carte { font-weight: 600; font-size: 0.95rem; color: #1F2A44; margin: 0; }
+.lec-sous-titre { font-size: 0.8rem; color: #6B7280; margin: 0.1rem 0 0 0; }
+
+/* ---------- charte : titres, boutons, barre latérale ---------- */
+h1 { color: #1F2A44 !important; font-weight: 700 !important; }
+/* Le rose (dégradé rose -> violet) est réservé aux boutons principaux. */
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primaryFormSubmit"] {
+    background: linear-gradient(90deg, #EC4899 0%, #A855F7 100%) !important;
+    border: none !important;
+}
+[data-testid="stBaseButton-primary"]:hover,
+[data-testid="stBaseButton-primaryFormSubmit"]:hover { filter: brightness(1.06); }
+/* Élément actif du menu : fond gris-bleu clair (secondaryBackgroundColor de [theme.sidebar]) arrondi. */
+[data-testid="stSidebarNavLink"] { border-radius: 8px; }
+/* Libellés secondaires en 12-13 px gris. */
+[data-testid="stCaptionContainer"] { font-size: 0.8rem; color: #6B7280; }
+.lec-date { font-size: 0.8rem; color: #6B7280; margin: 0 0 -0.4rem 0; text-transform: none; }
+.lec-campagne { font-size: 0.75rem; color: #6B7280; padding: 0 0.5rem; }
+
+/* ---------- accueil : cartes en grille (4, puis 2, puis 1 colonne selon la largeur) ---------- */
+[class*="st-key-grille"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap; gap: 1rem; }
+[class*="st-key-grille"] [data-testid="stColumn"] { flex: 1 1 calc(25% - 1rem) !important; min-width: 210px; }
+@media (max-width: 1100px) {
+    [class*="st-key-grille"] [data-testid="stColumn"] { flex-basis: calc(50% - 1rem) !important; }
+}
+@media (max-width: 640px) {
+    [class*="st-key-grille"] [data-testid="stColumn"] { flex-basis: 100% !important; }
+}
+
 
 /* ---------- cartes indicateurs en dégradé ---------- */
 .lec-grille { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.25rem; }

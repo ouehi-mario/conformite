@@ -1,10 +1,12 @@
 """Point d'entrée : outils de traçabilité cacao (contrôle des livreurs, conformité et complétion du registre)."""
 
+from datetime import date
 from pathlib import Path
 
 import streamlit as st
 
-from traca.presentation.streamlit import habillage
+from traca.presentation.streamlit import habillage, memoire
+from traca.presentation.streamlit.format import campagne, date_du_jour
 
 st.set_page_config(page_title="Traçabilité cacao", page_icon=":material/agriculture:", layout="wide")
 st.logo(str(Path(__file__).parent / "static" / "logo.svg"), size="large")
@@ -51,6 +53,9 @@ st.html("""
 }
 </style>
 """)
+
+# Fichiers gardés malgré l'actualisation du navigateur (F5) : voir memoire.py.
+memoire.restaurer()
 
 # Menu : accueil, puis dans l'ordre du traitement : référentiels -> registre (contrôle, complétion) -> livraisons.
 page = st.navigation(
@@ -129,6 +134,22 @@ page = st.navigation(
     position="sidebar",  # menu vertical à gauche, comme le modèle
 )
 
+aujourd_hui = date.today()
+with st.sidebar:
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.html(f'<span class="lec-campagne">Campagne {campagne(aujourd_hui)}</span>')
+
+        def _actualiser() -> None:
+            st.cache_data.clear()  # les fichiers gardés en session restent chargés ; seuls les calculs sont refaits
+
+        st.button("Actualiser", icon=":material/refresh:", type="tertiary", on_click=_actualiser,
+                  help="Refait les calculs (vide le cache des calculs). Les fichiers chargés restent chargés, "
+                       "y compris après une actualisation du navigateur (F5).")
+
+st.html(f'<p class="lec-date">{date_du_jour(aujourd_hui)}</p>')
 if page.title != "Accueil":  # la page d'accueil affiche son propre titre
     st.title(page.title, icon=page.icon)
-page.run()
+try:
+    page.run()
+finally:  # même si la page s'arrête (st.stop) ou se relance (st.rerun)
+    memoire.sauvegarder()

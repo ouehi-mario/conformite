@@ -12,6 +12,7 @@ Les fichiers sources ne sont jamais modifiés : chaque traitement produit une co
 
 | Page | Rôle |
 |---|---|
+| **Accueil** | Fichiers chargés (nom, nombre de lignes), synthèse calculée (planteurs conformes, codes à vérifier, livreurs hors registre, livré vs estimation), parcours en trois étapes et repères. |
 | **1. Référentiels RA / FT** | |
 | **Registre RA (GMR)** / **Registre Fairtrade** | Affichent les onglets d'origine sans modification, et permettent de les exporter. |
 | **2. Registre OCEAN** | |
@@ -39,7 +40,15 @@ Sous Windows, `Lancer_streamlit.bat` fait tout cela : il crée l'environnement a
 
 **Aucune donnée n'est versionnée.** Les registres, les livraisons et les exports contiennent des données personnelles de producteurs : ils sont exclus par `.gitignore`.
 
-L'application cherche les fichiers dans le dossier du projet et dans le dossier Téléchargements. On peut aussi les importer depuis chaque page.
+En local, l'application cherche les fichiers dans le dossier du projet, dans le dossier Téléchargements et dans le dossier indiqué par la variable d'environnement `TRACA_DOSSIER`. On peut aussi les importer depuis chaque page. Les fichiers chargés restent disponibles sur toutes les pages jusqu'à la fermeture de l'onglet.
+
+Variables d'environnement (facultatives) :
+
+| Variable | Effet |
+|---|---|
+| `TRACA_DOSSIER` | Dossier supplémentaire où chercher les classeurs (en local). |
+| `TRACA_FICHIERS_POSTE` | `0` : désactive la recherche de fichiers sur le poste ; `1` : la force. Par défaut, elle est active en local et désactivée sur Streamlit Community Cloud. |
+| `TRACA_CAMPAGNE` | Campagne affichée en bas du menu (ex. `2026-2027`). Par défaut, elle est déduite de la date, la campagne commençant en octobre. |
 
 | Fichier attendu | Onglets utilisés |
 |---|---|
@@ -90,6 +99,20 @@ Les règles détaillées sont décrites en tête des modules `traca/domaine/conf
 - Codes : un code numérique garde son écriture (123, pas 123.0). Farmer_ID vide : déduit du code plantation (« YEYAFT 0451-P1 » → YEYAFT 0451). Un code écrit autrement qu'au registre est rapproché à un format près (espaces, tirets, zéros de tête), bloc par bloc : « ECA0008-1 » n'est pas rapproché d'ECA0081.
 - SUIVI TRACA : estimation = « Estimation » du registre (sinon surface × rendement moyen) ; « Dépassement » à partir de 70 % livré ; « Livré sans estimation » si le planteur livre sans estimation ; un Farm_ID vide n'est pas « incohérent ».
 
+## Déploiement sur Streamlit Community Cloud
+
+1. Poussez le code sur GitHub (dépôt public ou privé). `.gitignore` exclut déjà les classeurs Excel et les données.
+2. Sur [share.streamlit.io](https://share.streamlit.io), choisissez **Create app**, puis le dépôt, la branche `main` et le fichier principal `app.py`.
+3. Dans **Advanced settings**, choisissez Python 3.12 (pandas 3 demande Python 3.11 ou plus). Vous pouvez y définir `TRACA_CAMPAGNE` dans les secrets, sous la forme `TRACA_CAMPAGNE = "2026-2027"`.
+4. Cliquez sur **Deploy**. Les dépendances viennent de `requirements.txt` ; le thème et le dossier `static/` sont pris en compte automatiquement.
+
+Sur le Cloud :
+
+- **Les fichiers ne s'importent que par le bouton « Importer ».** Les options « Ou choisir un fichier trouvé sur le poste » et « dossier des fichiers de livraison sur le poste » n'existent qu'en local : elles sont masquées automatiquement.
+- **Les fichiers importés restent dans la session du navigateur.** Ils sont lus par le serveur de l'application et ne sont envoyés à aucun autre service.
+- **Les saisies du SUIVI TRACA (sacs, N° BA) ne sont pas conservées après un redémarrage du serveur.** Elles sont écrites dans un fichier JSON du serveur : téléchargez la feuille SUIVI TRACA pour les garder.
+- **Le dépôt est public, l'application l'est aussi.** Restreignez l'accès dans les réglages de partage de l'application si les registres ne doivent pas être visibles par d'autres personnes.
+
 ## Architecture
 
 ```
@@ -102,7 +125,9 @@ traca/
                             colonnes, remplacement de cellules) : le reste du classeur est
                             recopié octet pour octet
   presentation/
-    streamlit/              pages et composants
+    streamlit/              pages et composants : ui.py (cartes, indicateurs, filtres), calculs.py
+                            (calculs en cache partagés), format.py (nombres et dates à la française),
+                            habillage.py (CSS de la charte)
     tkinter/                outil de remplissage
 tests/                      tests unitaires et d'intégration
 ```

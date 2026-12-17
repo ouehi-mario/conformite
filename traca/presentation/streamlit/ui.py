@@ -23,7 +23,7 @@ from traca.presentation.streamlit.format import fmt
 
 # Couleurs de statut (identiques à greenColor / orangeColor / redColor de .streamlit/config.toml).
 # Le rose de la marque (primaryColor) est réservé aux boutons et aux commandes.
-VERT, ORANGE, ROUGE = "#2FA866", "#F08C2E", "#E5484D"
+VERT, ORANGE, ROUGE = "#2E7D32", "#E08A00", "#C62828"
 
 
 def couleur_taux(taux_min: float) -> str:
