@@ -109,6 +109,15 @@ class Pdf(unittest.TestCase):
             self.assertIn(texte, data, texte)
         self.assertNotIn(b"YAO", data)          # 30 % : ni alerte ni dépassement
 
+    def test_logo(self):
+        from traca.application.suivi_traca import LOGO
+        self.assertTrue(LOGO.is_file())
+        r = rapport()
+        avec = pdf.rendre(r, [], dt.datetime(2026, 12, 18), compresser=False, logo=LOGO)
+        self.assertIn(b"/Subtype /Image", avec)
+        sans = pdf.rendre(r, [], dt.datetime(2026, 12, 18), compresser=False, logo=LOGO.with_name("absent.png"))
+        self.assertNotIn(b"/Subtype /Image", sans)   # fichier absent : rapport sans logo, sans erreur
+
     def test_pdf_vide_et_caracteres(self):
         r = rapport(reg=registre(), liv=livraisons())
         r.titre = "Coop <A&B> ≥ 70 % → test"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from pathlib import Path
 
 import pandas as pd
 
@@ -12,6 +13,8 @@ from traca.infrastructure import saisies_json
 from traca.infrastructure.excel import suivi_traca as excel_traca
 from traca.infrastructure.fichiers import FICHIER_SAISIES
 from traca.infrastructure.pdf import rapport_suivi as pdf_rapport
+
+LOGO = Path(__file__).resolve().parents[2] / "static" / "logo_ocean.png"
 
 
 def lire_mise_en_page(data: bytes | None) -> tuple[tuple, tuple, dict, str]:
@@ -43,4 +46,4 @@ def rapport_pdf(table: pd.DataFrame, lots: list[str], reg: pd.DataFrame, liv: pd
                 sources: list[tuple[str, str]], suggestions: dict | None = None) -> bytes:
     """Rapport PDF : producteurs en alerte (>= 70 %), en dépassement (> 100 %) et hors registre, lot par lot."""
     rap = rapport_suivi.construire(table, lots, reg, liv, titre, suggestions)
-    return pdf_rapport.rendre(rap, sources, dt.datetime.now())
+    return pdf_rapport.rendre(rap, sources, dt.datetime.now(), logo=LOGO)

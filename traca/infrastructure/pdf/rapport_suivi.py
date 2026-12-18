@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 import pandas as pd
@@ -14,6 +15,7 @@ from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from traca.domaine.rapport_suivi import EXCEDENT, RESTE, Rapport
@@ -179,8 +181,10 @@ def _section_hors(rap: Rapport, st: dict) -> list:
     return tete + [t]
 
 
-def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime, compresser: bool = True) -> bytes:
-    """PDF du rapport. sources : [(libellé, fichier)] affichés sous le titre."""
+def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime, compresser: bool = True,
+           logo: str | Path | None = None) -> bytes:
+    """PDF du rapport. sources : [(libellé, fichier)] affichés sous le titre ; logo : image (PNG) placée en
+    haut à droite de la première page, si le fichier existe."""
     st = _styles()
     tampon = io.BytesIO()
     pied = f"Rapport de suivi de traçabilité · généré le {genere_le:%d/%m/%Y à %H:%M}"
@@ -192,6 +196,16 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
         canvas.drawString(doc.leftMargin, 0.8 * cm, _sur(pied).replace("&amp;", "&"))
         canvas.drawRightString(doc.pagesize[0] - doc.rightMargin, 0.8 * cm, f"Page {doc.page}")
         canvas.restoreState()
+
+    def _premiere_page(canvas, doc):
+        if logo is not None and Path(logo).is_file():
+            largeur = 5.2 * cm
+            img = ImageReader(str(logo))
+            w, h = img.getSize()
+            hauteur = largeur * h / w
+            canvas.drawImage(img, doc.pagesize[0] - doc.rightMargin - largeur,
+                             doc.pagesize[1] - 0.9 * cm - hauteur, largeur, hauteur, mask="auto")
+        _page(canvas, doc)
 
     doc = SimpleDocTemplate(tampon, pagesize=landscape(A4), leftMargin=1.4 * cm, rightMargin=1.4 * cm,
                             topMargin=1.3 * cm, bottomMargin=1.4 * cm, title="Rapport de suivi de traçabilité",
@@ -215,6 +229,6 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
     elements += [Spacer(1, 10), Paragraph(
         "Date de livraison : première livraison du producteur dans le lot. Estimation : estimation du registre "
         "(surface × rendement moyen quand elle est absente). % LIV = livré total ÷ estimation.", st["note"])]
-    doc.build(elements, onFirstPage=_page, onLaterPages=_page)
+    doc.build(elements, onFirstPage=_premiere_page, onLaterPages=_page)
     return tampon.getvalue()
 

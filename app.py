@@ -9,7 +9,7 @@ from traca.presentation.streamlit import habillage, memoire
 from traca.presentation.streamlit.format import campagne, date_du_jour
 
 st.set_page_config(page_title="Traçabilité cacao", page_icon=":material/agriculture:", layout="wide")
-st.logo(str(Path(__file__).parent / "static" / "logo.svg"), size="large")
+st.logo(str(Path(__file__).parent / "static" / "logo_ocean.png"), size="large")
 
 # Style des cartes (blanches, en dégradé, frise) : voir habillage.py. Couleurs et police : .streamlit/config.toml.
 st.html(habillage.CSS)
