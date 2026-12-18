@@ -18,9 +18,12 @@ from reportlab.lib.units import cm
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from traca.domaine.rapport_suivi import EXCEDENT, RESTE, Rapport
+from traca.domaine.rapport_suivi import (COLS_LOTS, EXCEDENT, OBS_ALERTE, OBS_DEPASSEMENT, OBS_HORS, RESTE,
+                                        Rapport)
 from traca.domaine.suivi_traca import SEUIL
 
+PRINCIPALE = colors.HexColor("#A52548")   # couleur principale de la charte (rouge cacao)
+PRINCIPALE_CLAIR = colors.HexColor("#F6E8EC")
 ENCRE = colors.HexColor("#1F2A44")
 GRIS = colors.HexColor("#5B6080")
 FILET = colors.HexColor("#D5D8E3")
@@ -57,10 +60,11 @@ def _date(v) -> str:
 def _styles():
     base = getSampleStyleSheet()
     return {
-        "titre": ParagraphStyle("titre", parent=base["Title"], fontSize=18, textColor=ENCRE, spaceAfter=2,
+        "titre": ParagraphStyle("titre", parent=base["Title"], fontSize=18, textColor=PRINCIPALE, spaceAfter=2,
                                 alignment=0),
         "sous_titre": ParagraphStyle("st", parent=base["Normal"], fontSize=11, textColor=GRIS, spaceAfter=8),
-        "h2": ParagraphStyle("h2", parent=base["Heading2"], fontSize=13, spaceBefore=12, spaceAfter=4),
+        "h2": ParagraphStyle("h2", parent=base["Heading2"], fontSize=13, spaceBefore=12, spaceAfter=4,
+                             textColor=PRINCIPALE),
         "texte": ParagraphStyle("t", parent=base["Normal"], fontSize=9, leading=12, textColor=ENCRE),
         "note": ParagraphStyle("n", parent=base["Normal"], fontSize=8, leading=10, textColor=GRIS),
         "cellule": ParagraphStyle("c", parent=base["Normal"], fontSize=7.5, leading=9),
@@ -94,7 +98,7 @@ def _synthese(rap: Rapport, st: dict) -> Table:
              Paragraph(_sur(c), st["texte"]), Paragraph(f"<b>{_sur(d)}</b>", st["texte"])] for a, b, c, d in lignes]
     t = Table(data, colWidths=[6.2 * cm, 3.6 * cm, 6.2 * cm, 6.4 * cm], hAlign="LEFT")
     style = [("BOX", (0, 0), (-1, -1), 0.6, FILET), ("INNERGRID", (0, 0), (-1, -1), 0.3, FILET),
-             ("BACKGROUND", (0, 0), (0, -1), FOND), ("BACKGROUND", (2, 0), (2, -1), FOND),
+             ("BACKGROUND", (0, 0), (0, -1), PRINCIPALE_CLAIR), ("BACKGROUND", (2, 0), (2, -1), PRINCIPALE_CLAIR),
              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 3),
              ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
     for i, couleur in ((4, ORANGE), (5, ROUGE), (6, VIOLET)):
@@ -104,7 +108,8 @@ def _synthese(rap: Rapport, st: dict) -> Table:
 
 
 def _tableau(df: pd.DataFrame, colonnes: list[str], largeurs: list[float], couleur, st: dict,
-             groupe: str, nombres: set[str], pourcents: set[str], dates: set[str], repetees: set[str]) -> Table:
+             groupe: str, nombres: set[str], pourcents: set[str], dates: set[str], repetees: set[str],
+             teintes: dict[str, str] | None = None) -> Table:
     """Tableau d'une section ; les colonnes « repetees » (infos du producteur) ne sont écrites que sur la
     première ligne de chaque producteur, et un filet sépare les producteurs."""
     data = [[Paragraph(_sur(c), st["entete"]) for c in colonnes]]
@@ -134,6 +139,8 @@ def _tableau(df: pd.DataFrame, colonnes: list[str], largeurs: list[float], coule
                 txt = _date(v)
             else:
                 txt = _sur(v)
+                if teintes and v in teintes:  # valeur colorée (type d'observation)
+                    txt = f'<font color="{teintes[v]}"><b>{txt}</b></font>'
                 ligne.append(Paragraph(f"<b>{txt}</b>" if c == groupe and nouveau else txt, st["cellule"]))
                 continue
             ligne.append(Paragraph(_sur(txt), st["cellule_d"]))
@@ -161,6 +168,26 @@ def _section_registre(titre: str, explication: str, df: pd.DataFrame, extra: str
     return tete + [t]
 
 
+def _section_lots(rap: Rapport, st: dict) -> list:
+    df = rap.lots
+    n = df["N° lot"].nunique() if len(df) else 0
+    tete = [Paragraph(f"Synthèse par lot ({_kg(n)} lot{'s' if n > 1 else ''} concerné{'s' if n > 1 else ''})",
+                      st["h2"]),
+            Paragraph("Pour chaque lot où livre au moins un producteur signalé : une ligne par type d'observation, "
+                      "avec les producteurs, le volume et les sacs concernés, à côté du volume et des sacs de tout "
+                      "le lot. Date du lot : première livraison du lot.", st["note"]), Spacer(1, 4)]
+    if df.empty:
+        return [KeepTogether(tete + [Paragraph("Aucun lot concerné.", st["texte"])])]
+    teintes = {OBS_DEPASSEMENT: f"#{ROUGE.hexval()[2:]}", OBS_ALERTE: f"#{ORANGE.hexval()[2:]}",
+               OBS_HORS: f"#{VIOLET.hexval()[2:]}"}
+    t = _tableau(df, COLS_LOTS, [4.4, 2.4, 4.6, 2.2, 3.0, 2.6, 3.4, 2.6], PRINCIPALE, st, groupe="N° lot",
+                 nombres={"Producteurs", "Volume concerné (kg)", "Nb sacs concernés", "Volume total du lot (kg)",
+                          "Nb sacs du lot"},
+                 pourcents=set(), dates={"Date du lot"},
+                 repetees={"N° lot", "Date du lot", "Volume total du lot (kg)", "Nb sacs du lot"}, teintes=teintes)
+    return tete + [t]
+
+
 def _section_hors(rap: Rapport, st: dict) -> list:
     df = rap.hors_registre
     n = df["Code planteur livré"].nunique() if len(df) else 0
@@ -181,35 +208,7 @@ def _section_hors(rap: Rapport, st: dict) -> list:
     return tete + [t]
 
 
-def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime, compresser: bool = True,
-           logo: str | Path | None = None) -> bytes:
-    """PDF du rapport. sources : [(libellé, fichier)] affichés sous le titre ; logo : image (PNG) placée en
-    haut à droite de la première page, si le fichier existe."""
-    st = _styles()
-    tampon = io.BytesIO()
-    pied = f"Rapport de suivi de traçabilité · généré le {genere_le:%d/%m/%Y à %H:%M}"
-
-    def _page(canvas, doc):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
-        canvas.setFillColor(GRIS)
-        canvas.drawString(doc.leftMargin, 0.8 * cm, _sur(pied).replace("&amp;", "&"))
-        canvas.drawRightString(doc.pagesize[0] - doc.rightMargin, 0.8 * cm, f"Page {doc.page}")
-        canvas.restoreState()
-
-    def _premiere_page(canvas, doc):
-        if logo is not None and Path(logo).is_file():
-            largeur = 5.2 * cm
-            img = ImageReader(str(logo))
-            w, h = img.getSize()
-            hauteur = largeur * h / w
-            canvas.drawImage(img, doc.pagesize[0] - doc.rightMargin - largeur,
-                             doc.pagesize[1] - 0.9 * cm - hauteur, largeur, hauteur, mask="auto")
-        _page(canvas, doc)
-
-    doc = SimpleDocTemplate(tampon, pagesize=landscape(A4), leftMargin=1.4 * cm, rightMargin=1.4 * cm,
-                            topMargin=1.3 * cm, bottomMargin=1.4 * cm, title="Rapport de suivi de traçabilité",
-                            author="Traçabilité cacao", pageCompression=1 if compresser else 0)
+def _elements(rap: Rapport, sources: list[tuple[str, str]], st: dict) -> list:
     seuil = _pct(SEUIL).replace(",0", "")
     elements = [Paragraph("Rapport de suivi de traçabilité", st["titre"]),
                 Paragraph(_sur(rap.titre), st["sous_titre"])]
@@ -217,6 +216,7 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
         if fichier:
             elements.append(Paragraph(f"<b>{_sur(libelle)} :</b> {_sur(fichier)}", st["note"]))
     elements += [Spacer(1, 8), Paragraph("Synthèse", st["h2"]), _synthese(rap, st)]
+    elements += _section_lots(rap, st)
     elements += _section_registre(
         "Producteurs en dépassement : plus de 100 % de l'estimation", "Producteurs du registre qui ont livré plus "
         "que leur estimation. Excédent = livré total - estimation. Une ligne par lot livré.",
@@ -229,6 +229,48 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
     elements += [Spacer(1, 10), Paragraph(
         "Date de livraison : première livraison du producteur dans le lot. Estimation : estimation du registre "
         "(surface × rendement moyen quand elle est absente). % LIV = livré total ÷ estimation.", st["note"])]
-    doc.build(elements, onFirstPage=_premiere_page, onLaterPages=_page)
-    return tampon.getvalue()
+    return elements
 
+
+def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime, compresser: bool = True,
+           logo: str | Path | None = None) -> bytes:
+    """PDF du rapport. sources : [(libellé, fichier)] affichés sous le titre ; logo : image (PNG) placée en
+    haut à droite de la première page, si le fichier existe. Bandeau de pied de page à la couleur principale,
+    pagination « page n / N » (le document est mis en page deux fois pour connaître N)."""
+    st = _styles()
+    pied = _sur(f"Rapport de suivi de traçabilité · généré le {genere_le:%d/%m/%Y à %H:%M}").replace("&amp;", "&")
+    total = {"pages": 0}
+
+    def _page(canvas, doc):
+        canvas.saveState()
+        largeur = doc.pagesize[0]
+        canvas.setFillColor(PRINCIPALE)
+        canvas.rect(0, 0, largeur, 1.1 * cm, stroke=0, fill=1)
+        canvas.setFillColor(colors.white)
+        canvas.setFont("Helvetica", 8)
+        canvas.drawString(doc.leftMargin, 0.42 * cm, pied)
+        numero = f"page {doc.page} / {total['pages']}" if total["pages"] else f"page {doc.page}"
+        canvas.drawRightString(largeur - doc.rightMargin, 0.42 * cm, numero)
+        canvas.restoreState()
+
+    def _premiere_page(canvas, doc):
+        if logo is not None and Path(logo).is_file():
+            largeur = 5.2 * cm
+            img = ImageReader(str(logo))
+            w, h = img.getSize()
+            hauteur = largeur * h / w
+            canvas.drawImage(img, doc.pagesize[0] - doc.rightMargin - largeur,
+                             doc.pagesize[1] - 0.9 * cm - hauteur, largeur, hauteur, mask="auto")
+        _page(canvas, doc)
+
+    def _construire() -> tuple[bytes, int]:
+        tampon = io.BytesIO()
+        doc = SimpleDocTemplate(tampon, pagesize=landscape(A4), leftMargin=1.4 * cm, rightMargin=1.4 * cm,
+                                topMargin=1.3 * cm, bottomMargin=1.8 * cm, title="Rapport de suivi de traçabilité",
+                                author="Traçabilité cacao", pageCompression=1 if compresser else 0)
+        doc.build(_elements(rap, sources, st), onFirstPage=_premiere_page, onLaterPages=_page)
+        return tampon.getvalue(), doc.page
+
+    _, total["pages"] = _construire()   # 1re passe : nombre de pages
+    data, _ = _construire()
+    return data

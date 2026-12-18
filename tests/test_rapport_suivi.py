@@ -19,22 +19,23 @@ def registre(*lignes):
 
 
 def livraisons(*lignes):
-    """lignes : (Farmer_ID, Farm_ID, poids, lot, date)."""
+    """lignes : (Farmer_ID, Farm_ID, poids, lot, date[, sacs])."""
+    lignes = [l if len(l) == 6 else (*l, None) for l in lignes]
     return prepare_livraison(pd.DataFrame(lignes, columns=[
         "Farmer_ID", "Farm_ID", "Net Weight (KG)", "Export lot N°/Connaissement",
-        "Date of purchase from cooperative"]).assign(**{"Source.Name": "fiche.xlsx"}))
+        "Date of purchase from cooperative", "Nb Sacs"]).assign(**{"Source.Name": "fiche.xlsx"}))
 
 
 REG = registre(("A1", "KONE", 1.0, 1000), ("A2", "TRAORE", 1.0, 1000), ("A3", "KOFFI", 1.0, 1000),
                ("A4", "YAO", 1.0, 1000), ("A5", "BAMBA", 1.0, None))
-LIV = livraisons(("A1", "A1-P1", 400, "1002", "2026-02-10"),   # A1 : 400 + 350 = 75 % (alerte)
-                 ("A1", "A1-P1", 350, "1001", "2026-01-05"),
-                 ("A2", "A2-P1", 1000, "1001", "2026-01-06"),  # A2 : 100 % pile (alerte, pas dépassement)
-                 ("A3", "A3-P1", 600, "1001", "2026-01-07"),   # A3 : 600 + 650 = 125 % (dépassement)
-                 ("A3", "A3-P1", 650, "1002", "2026-02-11"),
-                 ("A4", "A4-P1", 300, "1001", "2026-01-08"),   # A4 : 30 % (rien)
-                 ("A5", "A5-P1", 200, "1001", "2026-01-09"),   # A5 : sans estimation
-                 ("b9 ", "B9-P1", 120, "1001", "2026-01-10"),  # hors registre, 2 lots
+LIV = livraisons(("A1", "A1-P1", 400, "1002", "2026-02-10", 6),   # A1 : 400 + 350 = 75 % (alerte)
+                 ("A1", "A1-P1", 350, "1001", "2026-01-05", 4),
+                 ("A2", "A2-P1", 1000, "1001", "2026-01-06", 5),  # A2 : 100 % pile (alerte, pas dépassement)
+                 ("A3", "A3-P1", 600, "1001", "2026-01-07", 7),   # A3 : 600 + 650 = 125 % (dépassement)
+                 ("A3", "A3-P1", 650, "1002", "2026-02-11", 8),
+                 ("A4", "A4-P1", 300, "1001", "2026-01-08", 3),   # A4 : 30 % (rien)
+                 ("A5", "A5-P1", 200, "1001", "2026-01-09", 1),   # A5 : sans estimation
+                 ("b9 ", "B9-P1", 120, "1001", "2026-01-10", 2),  # hors registre, 2 lots
                  ("B9", "B9-P2", 80, "1002", "2026-02-12"),
                  ("C7", "", 50, "1002", "2026-02-13"))         # hors registre
 
@@ -88,6 +89,28 @@ class Listes(unittest.TestCase):
         self.assertEqual(s["periode"], (pd.Timestamp("2026-01-05"), pd.Timestamp("2026-02-13")))
         self.assertAlmostEqual(s["taux_global"], 3500 / 4000)
 
+    def test_synthese_par_lot(self):
+        lots = rapport().lots
+        self.assertEqual(list(lots.columns), rs.COLS_LOTS)
+        # lots dans l'ordre des dates ; dans un lot : dépassement, alerte, hors registre
+        self.assertEqual(list(zip(lots["N° lot"], lots["Observation"])), [
+            ("1001", rs.OBS_DEPASSEMENT), ("1001", rs.OBS_ALERTE), ("1001", rs.OBS_HORS),
+            ("1002", rs.OBS_DEPASSEMENT), ("1002", rs.OBS_ALERTE), ("1002", rs.OBS_HORS)])
+        l1 = lots[lots["N° lot"] == "1001"].set_index("Observation")
+        self.assertEqual(l1.at[rs.OBS_ALERTE, "Producteurs"], 2)              # A1 (350) et A2 (1000)
+        self.assertEqual(l1.at[rs.OBS_ALERTE, "Volume concerné (kg)"], 1350)
+        self.assertEqual(l1.at[rs.OBS_DEPASSEMENT, "Volume concerné (kg)"], 600)
+        self.assertEqual(l1.at[rs.OBS_HORS, "Volume concerné (kg)"], 120)
+        self.assertEqual(set(l1["Volume total du lot (kg)"]), {350 + 1000 + 600 + 300 + 200 + 120})
+        self.assertEqual(set(l1["Date du lot"]), {pd.Timestamp("2026-01-05")})
+        self.assertEqual(l1.at[rs.OBS_ALERTE, "Nb sacs concernés"], 9)        # 4 + 5 sacs
+        self.assertEqual(set(l1["Nb sacs du lot"]), {4 + 5 + 7 + 2 + 3 + 1})
+        l2 = lots[lots["N° lot"] == "1002"].set_index("Observation")
+        self.assertEqual(l2.at[rs.OBS_HORS, "Producteurs"], 2)                # b9 et C7
+        self.assertEqual(l2.at[rs.OBS_HORS, "Volume concerné (kg)"], 130)
+        self.assertTrue(pd.isna(l2.at[rs.OBS_HORS, "Nb sacs concernés"]))     # sacs non renseignés
+        self.assertTrue(rapport(liv=livraisons()).lots.empty)
+
     def test_sans_registre(self):
         r = rapport(reg=registre())
         self.assertFalse(r.registre_charge)
@@ -104,10 +127,12 @@ class Pdf(unittest.TestCase):
         data = pdf.rendre(rapport(suggestions={"C7": "A1"}), [("Registre", "CI_CAFUC_RA_26-27.xlsx")],
                           dt.datetime(2026, 12, 18, 10, 30), compresser=False)
         self.assertTrue(data.startswith(b"%PDF"))
-        for texte in (b"Rapport de suivi de tra", b"CAFUC 26-27", b"CI_CAFUC_RA_26-27.xlsx", b"KONE", b"KOFFI",
+        for texte in (rb"Synth\350se par lot \(2 lots", rb"Alerte \(70 % \340 100 %\)", b"Rapport de suivi de tra", b"CAFUC 26-27", b"CI_CAFUC_RA_26-27.xlsx", b"KONE", b"KOFFI",
                       b"1001", b"125,0 %", b"75,0 %", b"b9", b"B9-P1, B9-P2", b"18/12/2026"):
             self.assertIn(texte, data, texte)
         self.assertNotIn(b"YAO", data)          # 30 % : ni alerte ni dépassement
+        self.assertIn(b"page 1 / 2", data)
+        self.assertIn(b"page 2 / 2", data)
 
     def test_logo(self):
         from traca.application.suivi_traca import LOGO

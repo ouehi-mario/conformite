@@ -6,6 +6,8 @@ Trois listes, tirées du suivi (feuille SUIVI TRACA) et des livraisons :
   - hors registre: producteurs livrés absents du registre chargé.
 Une ligne par producteur et par lot livré : n° de lot, date de livraison du lot (première livraison du
 producteur dans ce lot), volume du lot, volume total livré, estimation du registre, % LIV.
+Synthèse par lot : pour chaque lot concerné et chaque type d'observation, producteurs, volume et sacs concernés,
+à côté du volume et des sacs de tout le lot.
 
 Calculs purs ; la mise en page PDF est dans traca.infrastructure.pdf.rapport_suivi."""
 
@@ -18,11 +20,16 @@ import pandas as pd
 from traca.domaine.suivi_traca import SEUIL, lot_col
 
 COLS_REGISTRE = ["Code planteur", "Nom", "Section", "N° lot", "Date de livraison", "Volume livré (kg)",
-                 "Livré total (kg)", "Estimation (kg)", "% LIV"]
+                 "Livré total (kg)", "Estimation (kg)", "% LIV", "Nb sacs"]
 RESTE = "Reste à livrer (kg)"
 EXCEDENT = "Excédent (kg)"
 COLS_HORS = ["Code planteur livré", "Code(s) plantation", "N° lot", "Date de livraison", "Volume livré (kg)",
-             "Livré total (kg)", "Code registre suggéré"]
+             "Livré total (kg)", "Code registre suggéré", "Nb sacs"]
+OBS_DEPASSEMENT = "Dépassement (plus de 100 %)"
+OBS_ALERTE = f"Alerte ({round(SEUIL * 100)} % à 100 %)"
+OBS_HORS = "Hors registre"
+COLS_LOTS = ["N° lot", "Date du lot", "Observation", "Producteurs", "Volume concerné (kg)", "Nb sacs concernés",
+             "Volume total du lot (kg)", "Nb sacs du lot"]
 
 
 @dataclass
@@ -33,6 +40,7 @@ class Rapport:
     depassement: pd.DataFrame     # % LIV > 100 %
     hors_registre: pd.DataFrame   # producteurs livrés absents du registre
     synthese: dict = field(default_factory=dict)
+    lots: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=COLS_LOTS))  # synthèse par lot
 
 
 def _texte(v) -> str:
@@ -55,14 +63,16 @@ def _livraisons_par_lot(table: pd.DataFrame, lots: list[str], masque: pd.Series,
         for i, lot in enumerate(lots, start=1):
             poids = r.get(lot_col(i, lot, "POIDS"), 0) or 0
             if poids > 0:
-                livraisons.append((r.get(lot_col(i, lot, "DATE"), pd.NaT), lot, float(poids)))
+                livraisons.append((r.get(lot_col(i, lot, "DATE"), pd.NaT), lot, float(poids),
+                                   r.get(lot_col(i, lot, "NBRE SACS"))))
         livraisons.sort(key=lambda x: (pd.isna(x[0]), x[0] if pd.notna(x[0]) else pd.Timestamp.min))
-        for date, lot, poids in livraisons:
+        for date, lot, poids, sacs in livraisons:
             rows.append({
                 "Code planteur": r["CODE PLANTEUR"], "Nom": _texte(r["NOMS"]), "Section": _texte(r["SECTION"]),
                 "N° lot": lot, "Date de livraison": date, "Volume livré (kg)": poids,
                 "Livré total (kg)": total, "Estimation (kg)": est, "% LIV": float(r["% LIV"]),
                 extra: (est - total) if extra == RESTE else (total - est),
+                "Nb sacs": float(sacs) if sacs is not None and pd.notna(sacs) else float("nan"),
             })
     return pd.DataFrame(rows, columns=COLS_REGISTRE + [extra])
 
@@ -78,18 +88,54 @@ def _hors_registre(liv: pd.DataFrame, codes_registre: set, suggestions: dict) ->
     d["_farm"] = (d["farm_id_brut"] if "farm_id_brut" in d else d["farm_id"]).map(_texte)
     total = d.groupby("farmer_id")["poids"].sum()
     ecrit = d.groupby("farmer_id")["_brut"].first()  # une seule écriture par producteur, pour tous ses lots
-    g = d.groupby(["farmer_id", "_lot"], sort=False).agg(date=("date", "min"), poids=("poids", "sum"))
+    if "sacs" not in d:
+        d["sacs"] = float("nan")
+    d["sacs"] = pd.to_numeric(d["sacs"], errors="coerce")
+    g = d.groupby(["farmer_id", "_lot"], sort=False).agg(date=("date", "min"), poids=("poids", "sum"),
+                                                          sacs=("sacs", lambda x: x.sum(min_count=1)))
     plantations = d.groupby("farmer_id")["_farm"].agg(lambda s: ", ".join(sorted(set(s) - {""})))
     rows = [{
         "Code planteur livré": ecrit.get(code) or code, "Code(s) plantation": plantations.get(code, ""),
         "N° lot": lot, "Date de livraison": a["date"], "Volume livré (kg)": float(a["poids"]),
         "Livré total (kg)": float(total[code]), "Code registre suggéré": suggestions.get(code, ""),
-        "_cle": code,
+        "Nb sacs": float(a["sacs"]), "_cle": code,
     } for (code, lot), a in g.iterrows()]
     out = pd.DataFrame(rows)
     out["_date"] = out["Date de livraison"].fillna(pd.Timestamp.max)
     out = out.sort_values(["Livré total (kg)", "_cle", "_date"], ascending=[False, True, True], kind="stable")
     return out[COLS_HORS].reset_index(drop=True)
+
+
+def _synthese_lots(depassement: pd.DataFrame, alerte: pd.DataFrame, hors: pd.DataFrame,
+                   liv: pd.DataFrame) -> pd.DataFrame:
+    """Une ligne par lot concerné et par type d'observation : producteurs, volume et sacs concernés, avec le
+    volume et les sacs de tout le lot (toutes livraisons). Lots dans l'ordre de leur date, puis dépassement,
+    alerte, hors registre."""
+    morceaux = []
+    for obs, df, code in ((OBS_DEPASSEMENT, depassement, "Code planteur"), (OBS_ALERTE, alerte, "Code planteur"),
+                          (OBS_HORS, hors, "Code planteur livré")):
+        if len(df):
+            g = (df.groupby("N° lot", sort=False)
+                 .agg(producteurs=(code, "nunique"), volume=("Volume livré (kg)", "sum"),
+                      sacs=("Nb sacs", lambda x: x.sum(min_count=1)))
+                 .reset_index())
+            g["Observation"], g["_ordre"] = obs, len(morceaux)
+            morceaux.append(g)
+    if not morceaux:
+        return pd.DataFrame(columns=COLS_LOTS)
+    out = pd.concat(morceaux, ignore_index=True)
+    d = liv.assign(_lot=liv["lot"].map(_lot), _sacs=pd.to_numeric(liv["sacs"], errors="coerce")
+                   if "sacs" in liv else float("nan"))
+    par_lot = d.groupby("_lot").agg(date=("date", "min"), poids=("poids", "sum"),
+                                    sacs=("_sacs", lambda x: x.sum(min_count=1)))
+    out["Date du lot"] = out["N° lot"].map(par_lot["date"])
+    out["Volume total du lot (kg)"] = out["N° lot"].map(par_lot["poids"])
+    out["Nb sacs du lot"] = out["N° lot"].map(par_lot["sacs"])
+    out = out.rename(columns={"producteurs": "Producteurs", "volume": "Volume concerné (kg)",
+                              "sacs": "Nb sacs concernés"})
+    out["_date"] = out["Date du lot"].fillna(pd.Timestamp.max)
+    out = out.sort_values(["_date", "N° lot", "_ordre"], kind="stable")
+    return out[COLS_LOTS].reset_index(drop=True)
 
 
 def construire(table: pd.DataFrame, lots: list[str], reg: pd.DataFrame, liv: pd.DataFrame, titre: str = "",
@@ -132,4 +178,5 @@ def construire(table: pd.DataFrame, lots: list[str], reg: pd.DataFrame, liv: pd.
         "hors_volume": float(hors_liv["poids"].sum()),
         "sans_estimation": int(m_sans_est.sum()),
     }
-    return Rapport(titre, bool(codes_registre), alerte, depassement, hors, synthese)
+    return Rapport(titre, bool(codes_registre), alerte, depassement, hors, synthese,
+                   _synthese_lots(depassement, alerte, hors, liv))
