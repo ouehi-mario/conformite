@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import datetime as dt
+
 import pandas as pd
 
+from traca.domaine import rapport_suivi
 from traca.domaine import suivi_traca as stt
 from traca.infrastructure import saisies_json
 from traca.infrastructure.excel import suivi_traca as excel_traca
 from traca.infrastructure.fichiers import FICHIER_SAISIES
+from traca.infrastructure.pdf import rapport_suivi as pdf_rapport
 
 
 def lire_mise_en_page(data: bytes | None) -> tuple[tuple, tuple, dict, str]:
@@ -33,3 +37,10 @@ def enregistrer_saisies(saisies: dict[tuple[str, str], dict]) -> None:
 
 def exporter(table: pd.DataFrame, lots: list[str], ind: dict, titre: str = stt.TITRE) -> bytes:
     return excel_traca.to_excel(table, lots, ind, titre)
+
+
+def rapport_pdf(table: pd.DataFrame, lots: list[str], reg: pd.DataFrame, liv: pd.DataFrame, titre: str,
+                sources: list[tuple[str, str]], suggestions: dict | None = None) -> bytes:
+    """Rapport PDF : producteurs en alerte (>= 70 %), en dépassement (> 100 %) et hors registre, lot par lot."""
+    rap = rapport_suivi.construire(table, lots, reg, liv, titre, suggestions)
+    return pdf_rapport.rendre(rap, sources, dt.datetime.now())

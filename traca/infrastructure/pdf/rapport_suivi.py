@@ -1,0 +1,220 @@
+"""Mise en page PDF du rapport de suivi de traçabilité (reportlab, A4 paysage).
+
+Polices standard du PDF (Helvetica) : les caractères hors Windows-1252 sont remplacés (« ≥ » → « >= »)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+from xml.sax.saxutils import escape
+
+import pandas as pd
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_RIGHT
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import cm
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from traca.domaine.rapport_suivi import EXCEDENT, RESTE, Rapport
+from traca.domaine.suivi_traca import SEUIL
+
+ENCRE = colors.HexColor("#1F2A44")
+GRIS = colors.HexColor("#5B6080")
+FILET = colors.HexColor("#D5D8E3")
+FOND = colors.HexColor("#F4F5F9")
+ORANGE = colors.HexColor("#E08A00")
+ROUGE = colors.HexColor("#C62828")
+VIOLET = colors.HexColor("#6A1B9A")
+
+_REMPLACE = {"≥": ">=", "≤": "<=", "→": "->", "\u202f": " ", "\u2009": " ", "≠": "<>"}
+
+
+def _sur(texte) -> str:
+    """Texte affichable en Helvetica (Windows-1252) et sans balise XML."""
+    s = "" if texte is None or (not isinstance(texte, str) and pd.isna(texte)) else str(texte)
+    for a, b in _REMPLACE.items():
+        s = s.replace(a, b)
+    return escape(s.encode("cp1252", "replace").decode("cp1252"))
+
+
+def _kg(v) -> str:
+    if v is None or pd.isna(v):
+        return ""
+    return f"{float(v):,.0f}".replace(",", " ")
+
+
+def _pct(v) -> str:
+    return "" if v is None or pd.isna(v) else f"{float(v) * 100:.1f} %".replace(".", ",")
+
+
+def _date(v) -> str:
+    return "" if v is None or pd.isna(v) else pd.Timestamp(v).strftime("%d/%m/%Y")
+
+
+def _styles():
+    base = getSampleStyleSheet()
+    return {
+        "titre": ParagraphStyle("titre", parent=base["Title"], fontSize=18, textColor=ENCRE, spaceAfter=2,
+                                alignment=0),
+        "sous_titre": ParagraphStyle("st", parent=base["Normal"], fontSize=11, textColor=GRIS, spaceAfter=8),
+        "h2": ParagraphStyle("h2", parent=base["Heading2"], fontSize=13, spaceBefore=12, spaceAfter=4),
+        "texte": ParagraphStyle("t", parent=base["Normal"], fontSize=9, leading=12, textColor=ENCRE),
+        "note": ParagraphStyle("n", parent=base["Normal"], fontSize=8, leading=10, textColor=GRIS),
+        "cellule": ParagraphStyle("c", parent=base["Normal"], fontSize=7.5, leading=9),
+        "cellule_d": ParagraphStyle("cd", parent=base["Normal"], fontSize=7.5, leading=9, alignment=TA_RIGHT),
+        "entete": ParagraphStyle("e", parent=base["Normal"], fontSize=7.5, leading=9, textColor=colors.white,
+                                 fontName="Helvetica-Bold"),
+    }
+
+
+def _synthese(rap: Rapport, st: dict) -> Table:
+    s = rap.synthese
+    debut, fin = s["periode"]
+    lignes = [
+        ("Producteurs ayant livré", _kg(s["producteurs_livreurs"]),
+         "Volume livré (toutes livraisons)", f"{_kg(s['volume_livre'])} kg"),
+        ("Lots d'export", _kg(s["lots"]), "Période de livraison",
+         f"{_date(debut)} au {_date(fin)}" if pd.notna(debut) else "-"),
+        ("Planteurs au registre", _kg(s["planteurs_registre"]),
+         "Estimation du registre", f"{_kg(s['estimation_registre'])} kg"),
+        ("Livré par les planteurs du registre", f"{_kg(s['livre_registre'])} kg",
+         "% livré / estimation", _pct(s["taux_global"])),
+        (f"En alerte ({_pct(SEUIL).replace(',0', '')} à 100 %)", _kg(s["alerte_producteurs"]),
+         "Volume livré par ces producteurs", f"{_kg(s['alerte_volume'])} kg"),
+        ("En dépassement (plus de 100 %)", _kg(s["depassement_producteurs"]),
+         "Volume livré / excédent", f"{_kg(s['depassement_volume'])} kg / {_kg(s['depassement_excedent'])} kg"),
+        ("Hors registre", _kg(s["hors_producteurs"]) if rap.registre_charge else "registre non chargé",
+         "Volume livré hors registre", f"{_kg(s['hors_volume'])} kg" if rap.registre_charge else "-"),
+        ("Livrés sans estimation au registre", _kg(s["sans_estimation"]), "", ""),
+    ]
+    data = [[Paragraph(_sur(a), st["texte"]), Paragraph(f"<b>{_sur(b)}</b>", st["texte"]),
+             Paragraph(_sur(c), st["texte"]), Paragraph(f"<b>{_sur(d)}</b>", st["texte"])] for a, b, c, d in lignes]
+    t = Table(data, colWidths=[6.2 * cm, 3.6 * cm, 6.2 * cm, 6.4 * cm], hAlign="LEFT")
+    style = [("BOX", (0, 0), (-1, -1), 0.6, FILET), ("INNERGRID", (0, 0), (-1, -1), 0.3, FILET),
+             ("BACKGROUND", (0, 0), (0, -1), FOND), ("BACKGROUND", (2, 0), (2, -1), FOND),
+             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 3),
+             ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
+    for i, couleur in ((4, ORANGE), (5, ROUGE), (6, VIOLET)):
+        style.append(("TEXTCOLOR", (1, i), (1, i), couleur))
+    t.setStyle(TableStyle(style))
+    return t
+
+
+def _tableau(df: pd.DataFrame, colonnes: list[str], largeurs: list[float], couleur, st: dict,
+             groupe: str, nombres: set[str], pourcents: set[str], dates: set[str], repetees: set[str]) -> Table:
+    """Tableau d'une section ; les colonnes « repetees » (infos du producteur) ne sont écrites que sur la
+    première ligne de chaque producteur, et un filet sépare les producteurs."""
+    data = [[Paragraph(_sur(c), st["entete"]) for c in colonnes]]
+    style = [("BACKGROUND", (0, 0), (-1, 0), couleur), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+             ("LINEBELOW", (0, -1), (-1, -1), 0.6, FILET), ("TOPPADDING", (0, 0), (-1, -1), 2),
+             ("BOTTOMPADDING", (0, 0), (-1, -1), 2), ("LEFTPADDING", (0, 0), (-1, -1), 3),
+             ("RIGHTPADDING", (0, 0), (-1, -1), 3)]
+    precedent, fond = None, False
+    for i, (_, r) in enumerate(df.iterrows(), start=1):
+        nouveau = r[groupe] != precedent
+        if nouveau and precedent is not None:
+            style.append(("LINEABOVE", (0, i), (-1, i), 0.6, FILET))
+        if nouveau:
+            fond = not fond
+        if fond:
+            style.append(("BACKGROUND", (0, i), (-1, i), FOND))
+        ligne = []
+        for c in colonnes:
+            v = r[c]
+            if c in repetees and not nouveau:
+                txt = ""
+            elif c in nombres:
+                txt = _kg(v)
+            elif c in pourcents:
+                txt = _pct(v)
+            elif c in dates:
+                txt = _date(v)
+            else:
+                txt = _sur(v)
+                ligne.append(Paragraph(f"<b>{txt}</b>" if c == groupe and nouveau else txt, st["cellule"]))
+                continue
+            ligne.append(Paragraph(_sur(txt), st["cellule_d"]))
+        data.append(ligne)
+        precedent = r[groupe]
+    t = Table(data, colWidths=[w * cm for w in largeurs], repeatRows=1, hAlign="LEFT")
+    t.setStyle(TableStyle(style))
+    return t
+
+
+def _section_registre(titre: str, explication: str, df: pd.DataFrame, extra: str, couleur, st: dict) -> list:
+    n = df["Code planteur"].nunique() if len(df) else 0
+    tete = [Paragraph(f'<font color="#{couleur.hexval()[2:]}">{_sur(titre)}</font> '
+                      f"({_kg(n)} producteur{'s' if n > 1 else ''})", st["h2"]),
+            Paragraph(_sur(explication), st["note"]), Spacer(1, 4)]
+    if df.empty:
+        return [KeepTogether(tete + [Paragraph("Aucun producteur.", st["texte"])])]
+    colonnes = ["Code planteur", "Nom", "Section", "Estimation (kg)", "Livré total (kg)", "% LIV", extra,
+                "N° lot", "Date de livraison", "Volume livré (kg)"]
+    largeurs = [2.6, 4.4, 2.4, 2.3, 2.3, 1.7, 2.3, 4.0, 2.2, 2.4]
+    t = _tableau(df, colonnes, largeurs, couleur, st, groupe="Code planteur",
+                 nombres={"Estimation (kg)", "Livré total (kg)", extra, "Volume livré (kg)"},
+                 pourcents={"% LIV"}, dates={"Date de livraison"},
+                 repetees={"Code planteur", "Nom", "Section", "Estimation (kg)", "Livré total (kg)", "% LIV", extra})
+    return tete + [t]
+
+
+def _section_hors(rap: Rapport, st: dict) -> list:
+    df = rap.hors_registre
+    n = df["Code planteur livré"].nunique() if len(df) else 0
+    tete = [Paragraph(f'<font color="#{VIOLET.hexval()[2:]}">Producteurs hors registre</font> '
+                      f"({_kg(n)} producteur{'s' if n > 1 else ''})", st["h2"]),
+            Paragraph("Producteurs présents dans les livraisons mais absents du registre chargé. Le code "
+                      "suggéré est un code du registre qui pourrait correspondre (plantation livrée ou code très "
+                      "proche) : il reste à vérifier.", st["note"]), Spacer(1, 4)]
+    if not rap.registre_charge:
+        return [KeepTogether(tete + [Paragraph("Registre non chargé : contrôle impossible.", st["texte"])])]
+    if df.empty:
+        return [KeepTogether(tete + [Paragraph("Aucun producteur hors registre.", st["texte"])])]
+    colonnes = ["Code planteur livré", "Code(s) plantation", "Livré total (kg)", "Code registre suggéré",
+                "N° lot", "Date de livraison", "Volume livré (kg)"]
+    t = _tableau(df, colonnes, [3.2, 5.4, 2.6, 3.4, 4.4, 2.4, 2.6], VIOLET, st, groupe="Code planteur livré",
+                 nombres={"Livré total (kg)", "Volume livré (kg)"}, pourcents=set(), dates={"Date de livraison"},
+                 repetees={"Code planteur livré", "Code(s) plantation", "Livré total (kg)", "Code registre suggéré"})
+    return tete + [t]
+
+
+def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime, compresser: bool = True) -> bytes:
+    """PDF du rapport. sources : [(libellé, fichier)] affichés sous le titre."""
+    st = _styles()
+    tampon = io.BytesIO()
+    pied = f"Rapport de suivi de traçabilité · généré le {genere_le:%d/%m/%Y à %H:%M}"
+
+    def _page(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7.5)
+        canvas.setFillColor(GRIS)
+        canvas.drawString(doc.leftMargin, 0.8 * cm, _sur(pied).replace("&amp;", "&"))
+        canvas.drawRightString(doc.pagesize[0] - doc.rightMargin, 0.8 * cm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    doc = SimpleDocTemplate(tampon, pagesize=landscape(A4), leftMargin=1.4 * cm, rightMargin=1.4 * cm,
+                            topMargin=1.3 * cm, bottomMargin=1.4 * cm, title="Rapport de suivi de traçabilité",
+                            author="Traçabilité cacao", pageCompression=1 if compresser else 0)
+    seuil = _pct(SEUIL).replace(",0", "")
+    elements = [Paragraph("Rapport de suivi de traçabilité", st["titre"]),
+                Paragraph(_sur(rap.titre), st["sous_titre"])]
+    for libelle, fichier in sources:
+        if fichier:
+            elements.append(Paragraph(f"<b>{_sur(libelle)} :</b> {_sur(fichier)}", st["note"]))
+    elements += [Spacer(1, 8), Paragraph("Synthèse", st["h2"]), _synthese(rap, st)]
+    elements += _section_registre(
+        "Producteurs en dépassement : plus de 100 % de l'estimation", "Producteurs du registre qui ont livré plus "
+        "que leur estimation. Excédent = livré total - estimation. Une ligne par lot livré.",
+        rap.depassement, EXCEDENT, ROUGE, st)
+    elements += _section_registre(
+        f"Producteurs en alerte : {seuil} à 100 % de l'estimation", f"Producteurs du registre qui ont déjà livré "
+        f"au moins {seuil} de leur estimation, sans la dépasser. Reste à livrer = estimation - livré total. "
+        "Une ligne par lot livré.", rap.alerte, RESTE, ORANGE, st)
+    elements += _section_hors(rap, st)
+    elements += [Spacer(1, 10), Paragraph(
+        "Date de livraison : première livraison du producteur dans le lot. Estimation : estimation du registre "
+        "(surface × rendement moyen quand elle est absente). % LIV = livré total ÷ estimation.", st["note"])]
+    doc.build(elements, onFirstPage=_page, onLaterPages=_page)
+    return tampon.getvalue()
+

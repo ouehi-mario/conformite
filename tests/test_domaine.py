@@ -161,10 +161,21 @@ class SuiviTraca(unittest.TestCase):
         obs = self._obs(reg, liv)
         self.assertEqual(obs["A1"], "")                   # 100 / 500 = 20 %
         self.assertEqual(obs["A2"], stt.OBS_AUCUNE)
-        self.assertEqual(obs["A3"], stt.OBS_DEP)          # 700 / 1000 = 70 % : seuil atteint ; Farm_ID vide : cohérent
+        self.assertEqual(obs["A3"], stt.OBS_ALERTE)       # 700 / 1000 = 70 % : seuil atteint ; Farm_ID vide : cohérent
         self.assertEqual(obs["A4"], stt.OBS_SANS_EST)
         self.assertEqual(obs["A5"], stt.OBS_INCOH)
         self.assertNotIn("B9", obs)                       # hors registre : seulement si « ajouter »
+
+    def test_alerte_et_depassement(self):
+        # Alerte de 70 % à 100 % compris ; Dépassement seulement au-delà de 100 %
+        reg = registre(("A1", "KONE", 1.0, 1000), ("A2", "TRAORE", 1.0, 1000), ("A3", "KOFFI", 1.0, 1000),
+                       ("A4", "YAO", 1.0, 1000))
+        obs = self._obs(reg, livraisons(("A1", "", 699), ("A2", "", 750), ("A3", "", 1000), ("A4", "", 1001)))
+        self.assertEqual(obs["A1"], "")
+        self.assertEqual(obs["A2"], stt.OBS_ALERTE)
+        self.assertEqual(obs["A3"], stt.OBS_ALERTE)       # 100 % : tout livré, pas de dépassement
+        self.assertEqual(obs["A4"], stt.OBS_DEP)
+        self.assertEqual(stt.OBS_ALERTE, "Alerte ≥ 70 %")
 
     def test_estimation_du_registre(self):
         # Estimation (Kg) du registre utilisée même sans rendement moyen

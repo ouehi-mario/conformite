@@ -181,16 +181,26 @@ with col_ind, st.container(horizontal=True):
     st.metric("Sacs", fmt(tot["NBRE SACS TOTAL"]), border=True,
               help="Somme des NBRE SACS de tous les chargements (repris des livraisons ou saisis).")
 
-st.download_button("Télécharger la feuille SUIVI TRACA (Excel, même mise en page)",
-                   lambda: cas_traca.exporter(table, lots, ind, titre),  # construit seulement au clic
-                   "SUIVI TRACA 25-26.xlsx",
-                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                   icon=":material/download:", type="primary", on_click="ignore", width="stretch")
+with st.container(horizontal=True):
+    st.download_button("Télécharger la feuille SUIVI TRACA (Excel, même mise en page)",
+                       lambda: cas_traca.exporter(table, lots, ind, titre),  # construit seulement au clic
+                       "SUIVI TRACA 25-26.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                       icon=":material/download:", type="primary", on_click="ignore", width="stretch")
+    st.download_button(
+        "Télécharger le rapport de suivi (PDF)",
+        lambda: cas_traca.rapport_pdf(table, lots, src.reg, src.liv, titre,
+                                      [("Registre", src.registre_nom or src.nom), ("Livraisons", src.livraisons_nom)],
+                                      sugg),
+        f"Rapport suivi traçabilité {pd.Timestamp.now():%Y-%m-%d}.pdf", mime="application/pdf",
+        icon=":material/picture_as_pdf:", on_click="ignore", width="stretch",
+        help=f"Producteurs en alerte (à partir de {pct(stt.SEUIL, 0)}), en dépassement (plus de 100 %) et hors "
+             "registre, avec leurs lots, dates de livraison, volumes livrés et estimations.")
 
 # ------------------------------------------------------------------ filtres (filtre automatique de la ligne 7)
 with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonnes ✎ : NBRE SACS et N° BA modifiables"):
     with st.container(horizontal=True, vertical_alignment="bottom"):
-        obs_opts = ["(vide)", stt.OBS_DEP, stt.OBS_SANS_EST, stt.OBS_AUCUNE, stt.OBS_INCOH, stt.OBS_HORS]
+        obs_opts = ["(vide)", stt.OBS_ALERTE, stt.OBS_DEP, stt.OBS_SANS_EST, stt.OBS_AUCUNE, stt.OBS_INCOH, stt.OBS_HORS]
         obs = st.multiselect("OBSERVATION", obs_opts, key="traca_obs", placeholder="Toutes")
         secs = st.multiselect("SECTION", sorted(s for s in table["SECTION"].unique() if s), key="traca_sec",
                               placeholder="Toutes")

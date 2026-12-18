@@ -101,7 +101,8 @@ Les règles détaillées sont décrites en tête des modules `traca/domaine/conf
 - Dates : date Excel, numéro de série Excel, texte jj/mm/aaaa ou aaaa-mm-jj. Poids : « 1 234,5 » accepté ; un poids illisible est signalé (« Poids illisible »).
 - Codes : un code numérique garde son écriture (123, pas 123.0). Farmer_ID vide : déduit du code plantation (« YEYAFT 0451-P1 » → YEYAFT 0451). Un code écrit autrement qu'au registre est rapproché à un format près (espaces, tirets, zéros de tête), bloc par bloc : « ECA0008-1 » n'est pas rapproché d'ECA0081.
 - Livraisons (toutes les pages) : si le registre chargé a un onglet « Per farm », le planteur d'une livraison est celui que « Per farm » donne pour son code plantation (Farm_ID) ; le Farmer_ID livré reste affiché (« CODE PLANTEUR LIVRAISON », contrôle « Corrigé par Per farm »).
-- SUIVI TRACA : estimation = « Estimation » du registre (sinon surface × rendement moyen) ; « Dépassement » à partir de 70 % livré ; « Livré sans estimation » si le planteur livre sans estimation ; un Farm_ID vide n'est pas « incohérent ».
+- SUIVI TRACA : estimation = « Estimation » du registre (sinon surface × rendement moyen) ; « Alerte ≥ 70 % » à partir de 70 % livré, « Dépassement » au-delà de 100 % ; « Livré sans estimation » si le planteur livre sans estimation ; un Farm_ID vide n'est pas « incohérent ».
+- Rapport de suivi (PDF, page SUIVI TRACA) : producteurs en dépassement (plus de 100 %), en alerte (70 % à 100 %) et hors registre ; une ligne par lot livré (n° de lot, date de livraison, volume du lot), avec le livré total, l'estimation et le % LIV.
 
 ## Déploiement sur Streamlit Community Cloud
 

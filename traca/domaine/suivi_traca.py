@@ -13,7 +13,8 @@ Chaque colonne reprend la formule Excel d'origine :
   M  LIV TOTAL                  = somme des POIDS des chargements
   N  RESTE A LIVRER             = H - M
   O  % LIV                      = M / H
-  P  OBSERVATION                = Hors registre / Code plantation incohérent / Aucune livraison / Dépassement
+  P  OBSERVATION                = Hors registre / Code plantation incohérent / Aucune livraison /
+                                  Livré sans estimation / Dépassement (% LIV > 100 %) / Alerte ≥ 70 % (SEUIL)
   Q  NBRE SACS TOTAL            = somme des NBRE SACS des chargements
   Chargement n (lot d'export) : DATE (MINIFS), POIDS (SUMIFS), NBRE SACS, N° BA (saisie)
 
@@ -33,7 +34,7 @@ EXPLICATION = ("Calculé automatiquement depuis les feuilles Registre (Par_plant
                "Chargement = lot d'export. CODE PLANTATION et CODE PLANTEUR LIVRAISON (fond vert) viennent "
                "des Livraisons. NBRE SACS est repris des livraisons quand elles l'indiquent ; "
                "NBRE SACS et N° BA (fond crème) restent modifiables.")
-SEUIL = 0.7
+SEUIL = 0.7  # alerte : part de l'estimation déjà livrée
 BASE_COLS = [
     ("CODE PLANTEUR", None), ("CODE PLANTATION (Livraison)", None), ("CODE PLANTEUR LIVRAISON", None),
     ("NOMS", None), ("GENRE", None), ("NBRE PLANTATIONS", None), ("Sup. cacao (Ha)", None),
@@ -51,7 +52,8 @@ SOUS_COLS = ["DATE", "POIDS", "NBRE SACS", "N° BA"]
 OBS_HORS = "Hors registre"
 OBS_INCOH = "Code plantation incohérent"
 OBS_AUCUNE = "Aucune livraison"
-OBS_DEP = "Dépassement"
+OBS_DEP = "Dépassement"                          # livré > estimation (% LIV > 100 %)
+OBS_ALERTE = f"Alerte ≥ {round(SEUIL * 100)} %"   # % LIV entre SEUIL et 100 % compris
 OBS_SANS_EST = "Livré sans estimation"
 
 
@@ -201,8 +203,10 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
             obs = OBS_AUCUNE
         elif not est:
             obs = OBS_SANS_EST
-        elif taux >= SEUIL:
+        elif taux > 1:
             obs = OBS_DEP
+        elif taux >= SEUIL:
+            obs = OBS_ALERTE
         else:
             obs = ""
         row["OBSERVATION"] = obs
@@ -212,7 +216,10 @@ def build(reg: pd.DataFrame, liv: pd.DataFrame, layout: Layout | None = None,
         row.update(lot_vals)
         rows.append(row)
 
-    table = pd.DataFrame(rows)
+    # colonnes posées d'avance : sans aucun planteur, la feuille reste valide (vide)
+    colonnes = (["_cle", *FLAT_BASE[:-1], CONTROLE_COL, "NOTE"]
+                + [lot_col(i, lot, s) for i, lot in enumerate(ordre, start=1) for s in SOUS_COLS])
+    table = pd.DataFrame(rows, columns=colonnes)
     for c in table.columns:
         if c.endswith("· DATE") or c == "DERNIÈRE LIVRAISON":
             table[c] = pd.to_datetime(table[c])
