@@ -148,27 +148,29 @@ class Pdf(unittest.TestCase):
         import re
         return max(int(n) for n in re.findall(rb"/Count (\d+)", data))
 
-    def test_cinq_pages_au_plus(self):
-        # 300 producteurs en dépassement, 300 en alerte, 200 hors registre, livrés sur 40 lots
-        reg = registre(*[(f"D{i:03d}", f"NOM D{i}", 1.0, 1000) for i in range(300)],
-                       *[(f"A{i:03d}", f"NOM A{i}", 1.0, 1000) for i in range(300)])
+    def test_listes_completes(self):
+        # 60 producteurs en dépassement, 60 en alerte, 40 hors registre, livrés sur 3 lots chacun :
+        # tous figurent dans le rapport, sans liste coupée ; le rapport tient sur plusieurs pages
+        reg = registre(*[(f"D{i:03d}", f"NOM D{i}", 1.0, 1000) for i in range(60)],
+                       *[(f"A{i:03d}", f"NOM A{i}", 1.0, 1000) for i in range(60)])
         lignes = []
-        for i in range(300):
+        for i in range(60):
             for k in range(3):
-                lot = f"SC081908-2026-2-{(i + k) % 40:02d}"
+                lot = f"SC081908-2026-2-{(i + k) % 12:02d}"
                 lignes.append((f"D{i:03d}", f"D{i:03d}-P1", 400, lot, f"2026-11-{1 + (i + k) % 28:02d}", 6))
                 lignes.append((f"A{i:03d}", f"A{i:03d}-P1", 250 + i % 10, lot, f"2026-11-{1 + (i + k) % 28:02d}", 4))
-        lignes += [(f"H{i:03d}", f"H{i:03d}-P1", 100 + i, f"SC081908-2026-2-{i % 40:02d}", "2026-11-15", 2)
-                   for i in range(200)]
-        liv = livraisons(*lignes)
-        r = rapport(reg=reg, liv=liv)
+        lignes += [(f"H{i:03d}", f"H{i:03d}-P1", 100 + i, f"SC081908-2026-2-{i % 12:02d}", "2026-11-15", 2)
+                   for i in range(40)]
+        r = rapport(reg=reg, liv=livraisons(*lignes))
         self.assertEqual((r.synthese["depassement_producteurs"], r.synthese["alerte_producteurs"],
-                          r.synthese["hors_producteurs"]), (300, 300, 200))
+                          r.synthese["hors_producteurs"]), (60, 60, 40))
         data = pdf.rendre(r, [("Registre", "registre.xlsx")], dt.datetime(2026, 12, 20), compresser=False)
-        self.assertLessEqual(self._pages(data), 5)
-        self.assertIn(b"autres producteurs", data)
-        self.assertIn(b"H199", data)                      # le plus gros volume hors registre est gardé
-        self.assertNotIn(b"(H000)", data)
+        self.assertNotIn(b"autres producteurs", data)     # aucune liste n'est coupée
+        for code in (b"D000", b"D059", b"A000", b"A059", b"H000", b"H039"):
+            self.assertIn(code, data, code)
+        n = self._pages(data)
+        self.assertGreater(n, 3)
+        self.assertIn(f"page {n} / {n}".encode(), data)
 
     def test_petit_rapport(self):
         data = pdf.rendre(rapport(), [], dt.datetime(2026, 12, 20), compresser=False)
