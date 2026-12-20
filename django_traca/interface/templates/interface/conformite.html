@@ -1,0 +1,82 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">Chaque code planteur et plantation du registre OCEAN est recherché dans les référentiels RA et/ou Fairtrade
+  (un seul suffit). Les codes sont comparés espaces et casse ignorés ; un code retrouvé seulement à un format près (tirets,
+  zéros…) est à vérifier. Les fichiers sources ne sont jamais modifiés.</p>
+
+<form method="get" class="carte">
+  <input type="hidden" name="choix" value="1">
+  <h2>Vérifications</h2>
+  <div class="puces" style="margin:.6rem 0">
+    {% for v in verifs %}<label><input type="checkbox" name="v" value="{{ v.nom }}"{% if v.coche %} checked{% endif %}><span>{{ v.libelle }}</span></label>{% endfor %}
+  </div>
+  <button type="submit">Appliquer</button>
+  {% if sautees %}<p class="discret">Référentiel non chargé : vérification(s) non faite(s) — {{ sautees|join:", " }}.</p>{% endif %}
+</form>
+
+{% if vide %}
+  <div class="encadre info">Choisissez au moins une vérification qui porte sur un référentiel chargé.</div>
+{% else %}
+{% include "interface/_metriques.html" %}
+{% include "interface/_alertes.html" %}
+
+{% if synthese %}
+<section class="carte">
+  <h2>Synthèse</h2>
+  <p class="sous-titre">Une ligne par vérification · taux = codes trouvés (exactement ou à un format près, ceux-ci à vérifier) ÷ codes OCEAN distincts · {{ seuils }}</p>
+  <p>{% if toutes %}<a href="{% url_avec request toutes='' %}">Colonnes principales seulement</a>{% else %}<a href="{% url_avec request toutes=1 %}">Toutes les colonnes</a> (doublons, valeurs suspectes, lignes lues…){% endif %}</p>
+  {% include "interface/_tableau.html" with t=synthese %}
+</section>
+{% endif %}
+
+<section class="carte">
+  <h2>Détail des anomalies</h2>
+  <p class="sous-titre">Valeurs telles qu'écrites dans les fichiers · « Lignes » = numéros de ligne dans Excel</p>
+  {% include "interface/_onglets.html" %}
+  <p class="discret">{{ detail.explication }}</p>
+  {% if detail.ok %}<div class="encadre success">{{ detail.ok }}</div>{% endif %}
+  {% if detail.resume %}<p>{{ detail.resume|gras }}</p>{% endif %}
+  {% if detail.types %}
+  <form method="get" class="filtres">
+    {% for k, v in request.GET.items %}{% if k != "t" and k != "filtre_types" and k != "p" and k != "choix" and k != "v" %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}{% endfor %}
+    <input type="hidden" name="filtre_types" value="1">
+    <div><label>Types d'anomalie</label><div class="puces">
+      {% for t in detail.types %}<label><input type="checkbox" name="t" value="{{ t.nom }}"{% if t.coche %} checked{% endif %}><span>{{ t.nom }} ({{ t.n }})</span></label>{% endfor %}
+    </div></div>
+    <button type="submit">Filtrer</button>
+  </form>
+  {% endif %}
+  {% if detail.table %}{% include "interface/_tableau.html" with t=detail.table %}{% endif %}
+  {% if detail.resume_table %}<p class="discret">{{ detail.resume_table }}</p>{% endif %}
+  {% if detail.statuts %}
+  <details{% if request.GET.statut %} open{% endif %}><summary>Statut des {{ detail.nb_statuts }} codes OCEAN</summary>
+    <div class="onglets">{% for s in detail.statuts_choix %}<a href="{% url_avec request statut=s p_s=1 %}"{% if s == detail.statut %} class="actif"{% endif %}>{{ s }}</a>{% endfor %}</div>
+    {% include "interface/_tableau.html" with t=detail.statuts %}
+  </details>
+  {% endif %}
+</section>
+
+{% if propre %}
+<section class="carte">
+  <h2>{{ propre.titre }}</h2>
+  <p class="sous-titre">{{ propre.texte }} · les codes trouvés à un format près sont gardés · chaque planteur gardé a au moins une plantation · le fichier d'origine n'est pas modifié</p>
+  {% if propre.retraits %}<details><summary>Planteurs retirés ({{ propre.nb_retraits }})</summary>{% include "interface/_tableau.html" with t=propre.retraits %}</details>{% endif %}
+  {% if propre.plantations %}<details><summary>Plantations retirées ({{ propre.nb_plantations }})</summary>{% include "interface/_tableau.html" with t=propre.plantations %}</details>{% endif %}
+  <div class="actions">
+    <a class="bouton principal" href="{% url_avec request telecharger='propre' %}">⬇ Télécharger le fichier propre (Excel)</a>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="vers_completion">
+      <button type="submit" title="Ouvre la page « Compléter le registre » avec le fichier propre déjà chargé.">Compléter ce registre selon la référence →</button></form>
+  </div>
+</section>
+{% endif %}
+
+<p class="discret">Exports pour vérifier ou partager le contrôle :</p>
+<div class="actions">
+  <a class="bouton" href="{% url_avec request telecharger='rapport' %}">⬇ Rapport de conformité (Excel)</a>
+  <a class="bouton" href="{% url_avec request telecharger='anomalies' %}">⬇ Les {{ n_anomalies }} anomalies (Excel)</a>
+  {% if absents_lib %}<a class="bouton" href="{% url_avec request telecharger='absents' %}">⬇ {{ absents_lib }}</a>{% endif %}
+</div>
+<details><summary>Fichiers, onglets et colonnes comparés</summary>{% include "interface/_tableau.html" with t=sources %}</details>
+{% endif %}
+{% endblock %}

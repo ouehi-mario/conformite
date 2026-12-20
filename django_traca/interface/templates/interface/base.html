@@ -1,0 +1,132 @@
+{% load static traca %}<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if titre_page %}{{ titre_page }} · {% endif %}Traçabilité cacao</title>
+  <link rel="stylesheet" href="{% static 'interface/traca.css' %}?v={{ version_css }}">
+</head>
+<body>
+<a class="evitement" href="#contenu">Aller au contenu</a>
+<div id="chargement" hidden></div><div id="chargement-texte" role="status" hidden>Calcul en cours…</div>
+<div class="cadre">
+  <nav class="menu" aria-label="Menu principal">
+    <div class="marque">
+      <img class="logo" src="{% static 'logo_ocean.png' %}" alt="OCEAN">
+      <div class="nom-appli">Traçabilité <span>cacao</span></div>
+      <div class="sous-marque">Traçabilité agricole</div>
+      <div class="campagne-menu">{% icone "calendrier" 14 %} Campagne {{ campagne }}</div>
+    </div>
+    {% for g in menu %}
+      {% if g.groupe %}<h2>{{ g.groupe }}</h2>{% endif %}
+      {% for l in g.liens %}<a href="{{ l.url }}"{% if l.actif %} class="actif" aria-current="page"{% endif %}>{% icone l.icone %}<span>{{ l.titre }}</span></a>{% endfor %}
+    {% endfor %}
+    <div class="pied">
+      <form method="post" action="{% url 'actualiser' %}">{% csrf_token %}
+        <input type="hidden" name="retour" value="{{ request.get_full_path }}">
+        <button type="submit" class="menu-bouton" title="Refait les calculs ; les fichiers chargés restent chargés.">{% icone "actualiser" 18 %}<span>Actualiser les calculs</span></button>
+      </form>
+    </div>
+  </nav>
+  <div class="principal-zone">
+    <header class="barre-haut">
+      <div class="titre-haut">{% if icone_page %}<span class="ico-titre">{% icone icone_page 22 %}</span>{% endif %}
+        {% block titre %}<h1>{{ titre_page }}</h1>{% endblock %}</div>
+      <div class="outils-haut">
+        <span class="pastille-campagne" title="Campagne {{ campagne }} : {{ periode_campagne }}">{% icone "plante" 16 %} CACAO {{ campagne_courte }}</span>
+        <span class="badge-haut">{% icone "poste" 14 %} {% if poste_local %}Poste local{% else %}Serveur{% endif %}</span>
+        <span class="date-haut">{{ date_du_jour }}</span>
+      </div>
+    </header>
+    <main class="contenu" id="contenu">
+      {% if messages %}
+      <div class="notifications">
+        {% for m in messages %}<div class="encadre {% if m.tags == 'error' %}error{% elif m.tags == 'warning' %}warning{% elif m.tags == 'success' %}success{% else %}info{% endif %}" role="{% if m.tags == 'error' %}alert{% else %}status{% endif %}">{{ m }}<button type="button" class="fermer" aria-label="Fermer ce message">×</button></div>{% endfor %}
+      </div>
+      {% endif %}
+      {% block contenu %}{% endblock %}
+    </main>
+  </div>
+</div>
+<script>
+(function () {
+  // Messages refermables
+  document.querySelectorAll(".fermer").forEach(function (b) {
+    b.addEventListener("click", function () { b.parentElement.remove(); });
+  });
+
+  // « Tout cocher / Tout décocher » des tableaux à cocher
+  document.querySelectorAll("[data-cocher]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var etat = b.dataset.etat === "1";
+      document.querySelectorAll('input[type=checkbox][name="' + b.dataset.cocher + '"]').forEach(function (c) { c.checked = etat; });
+    });
+  });
+
+  // Listes à choix multiple : résumé du choix (« Tous » ou « 3 choisis »), tout / aucun, fermeture au clic dehors
+  document.querySelectorAll("details.choix").forEach(function (d) {
+    var resume = d.querySelector("summary"), vide = resume.dataset.vide;
+    function maj() {
+      var coches = Array.prototype.filter.call(d.querySelectorAll("input[type=checkbox]"), function (c) { return c.checked; });
+      if (!coches.length) { resume.textContent = vide; resume.classList.remove("actif"); }
+      else if (coches.length === 1) { resume.textContent = coches[0].parentElement.textContent.trim(); resume.classList.add("actif"); }
+      else { resume.textContent = coches.length + " choisis"; resume.classList.add("actif"); }
+    }
+    d.addEventListener("change", maj);
+    d.querySelectorAll("[data-tout]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        d.querySelectorAll("input[type=checkbox]").forEach(function (c) { c.checked = b.dataset.tout === "1"; });
+        maj();
+      });
+    });
+    maj();
+  });
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll("details.choix[open]").forEach(function (d) { if (!d.contains(e.target)) { d.open = false; } });
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { document.querySelectorAll("details.choix[open]").forEach(function (d) { d.open = false; d.querySelector("summary").focus(); }); }
+  });
+
+  // Fichiers : nom du fichier choisi dans la zone de dépôt, glisser-déposer, changement de source immédiat
+  document.querySelectorAll(".zone-depot").forEach(function (z) {
+    var champ = z.querySelector("input[type=file]"), nom = z.querySelector("[data-nom]"), initial = nom.textContent;
+    champ.addEventListener("change", function () {
+      var n = Array.prototype.map.call(champ.files, function (f) { return f.name; });
+      nom.textContent = n.length ? (n.length > 1 ? n.length + " fichiers : " : "") + n.join(", ") : initial;
+      z.classList.toggle("choisi", n.length > 0);
+    });
+    ["dragenter", "dragover"].forEach(function (t) { z.addEventListener(t, function () { z.classList.add("survol"); }); });
+    ["dragleave", "drop"].forEach(function (t) { z.addEventListener(t, function () { z.classList.remove("survol"); }); });
+  });
+  document.querySelectorAll("input[data-soumettre]").forEach(function (r) {
+    r.addEventListener("change", function () { if (r.form.requestSubmit) { r.form.requestSubmit(); } else { r.form.submit(); } });
+  });
+
+  // Confirmation avant un téléchargement qui retire ou modifie des lignes  document.querySelectorAll("button[data-confirmer]").forEach(function (b) {
+    b.addEventListener("click", function (e) { if (!window.confirm(b.dataset.confirmer)) { e.preventDefault(); } });
+  });
+
+  // « Calcul en cours… » : la lecture d'un classeur peut prendre plusieurs secondes.
+  // Pas pour les téléchargements (la page ne change pas).
+  var barre = document.getElementById("chargement"), texte = document.getElementById("chargement-texte");
+  function attente() { barre.hidden = false; texte.hidden = false; setTimeout(fin, 120000); }
+  function fin() { barre.hidden = true; texte.hidden = true; }
+  window.addEventListener("pageshow", fin);
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest("a[href]");
+    if (!a || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || a.target) { return; }
+    var h = a.getAttribute("href");
+    if (h.charAt(0) === "#" || h.indexOf("telecharger=") >= 0 || a.hasAttribute("download") || a.origin !== location.origin) { return; }
+    attente();
+  });
+  document.addEventListener("submit", function (e) {
+    if (e.defaultPrevented) { return; }
+    var s = e.submitter;
+    if (s && s.hasAttribute("data-telechargement")) { return; }
+    attente();
+  });
+})();
+</script>
+</body>
+</html>

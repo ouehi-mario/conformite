@@ -1,0 +1,1 @@
+<nav class="onglets" aria-label="Onglets">{% for o in onglets %}<a href="{{ o.url }}"{% if o.actif %} class="actif" aria-current="page"{% endif %}>{{ o.titre }}</a>{% endfor %}</nav>

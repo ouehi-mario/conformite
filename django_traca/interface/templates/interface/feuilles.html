@@ -1,0 +1,28 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">{{ intro }}</p>
+<section class="carte">
+  <h2>Feuilles d'origine</h2>
+  <p class="sous-titre">{{ nom }} · {{ noms_feuilles }} restitués sans modification : en-têtes, colonnes et valeurs du fichier ;
+    « Ligne » = numéro de ligne dans Excel</p>
+  <form method="get" class="filtres">
+    <input type="hidden" name="onglet" value="{{ request.GET.onglet|default:0 }}">
+    <div><label for="q">Rechercher dans la feuille (n'importe quelle cellule)</label>
+      <input id="q" type="search" name="q" value="{{ q }}" size="34"></div>
+    <button type="submit">Rechercher</button>{% if q %} <a href="?onglet={{ request.GET.onglet|default:0 }}">Effacer</a>{% endif %}
+  </form>
+  {% include "interface/_onglets.html" %}
+  {% if groupes %}
+  <details><summary>Groupes de colonnes ({{ groupes|length }}, ligne {{ feuille.ligne_entete|add:"-1" }})</summary>
+    <ul>{% for g, c in groupes %}<li><strong>{{ g }}</strong> : à partir de « {{ c }} »</li>{% endfor %}</ul></details>
+  {% elif au_dessus %}
+  <details><summary>Lignes au-dessus de l'en-tête (lignes 1 à {{ feuille.ligne_entete|add:"-1" }})</summary>
+    {% include "interface/_tableau.html" with t=au_dessus %}</details>
+  {% endif %}
+  {% include "interface/_tableau.html" with t=table %}
+  <p class="discret">{{ table.total }} ligne(s) sur {{ nb_total }} · {{ nb_colonnes }} colonne(s) · en-tête en ligne {{ feuille.ligne_entete }} de l'onglet « {{ feuille.titre }} »</p>
+  <div class="actions"><a class="bouton principal" href="{% url_avec request telecharger=1 %}">⬇ {{ libelle_export }}</a>
+    <span class="discret">Copie exacte des onglets (valeurs, formules, mise en forme, validations) ; les autres onglets éventuels sont retirés.</span></div>
+</section>
+{% endblock %}

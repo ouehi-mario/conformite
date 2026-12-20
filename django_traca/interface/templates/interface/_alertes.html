@@ -1,0 +1,2 @@
+{% load traca %}{% for a in alertes %}<div class="encadre {{ a.genre }}" role="{% if a.genre == 'error' or a.genre == 'warning' %}alert{% else %}status{% endif %}">{% if a.titre %}<strong class="titre">{{ a.titre }}</strong>{% endif %}<span class="lignes">{{ a.texte|gras }}</span></div>
+{% endfor %}

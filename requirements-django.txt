@@ -1,0 +1,4 @@
+# Version Django (dossier django_traca) : mêmes dépendances que la version Streamlit, plus Django.
+# Streamlit Community Cloud n'utilise que requirements.txt : ce fichier ne le change pas.
+-r requirements.txt
+django==5.2.20

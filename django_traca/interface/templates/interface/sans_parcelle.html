@@ -1,0 +1,36 @@
+{% extends "interface/base.html" %}
+{% block contenu %}
+<p class="intro">Chaque producteur de « Per farmer » est recherché dans « Per farm » du <strong>même registre</strong>, et chaque
+  parcelle de « Per farm » dans « Per farmer » (code planteur, espaces et casse ignorés). Cochez les lignes à retirer, puis
+  téléchargez la copie du registre : seules ces lignes sont supprimées ; les autres onglets, les formules et la mise en forme
+  sont gardés. <strong>Le fichier chargé n'est jamais modifié.</strong></p>
+{% include "interface/_metriques.html" %}
+{% for a in avertissements %}<div class="encadre warning" role="alert">{{ a }}</div>{% endfor %}
+{% if vide %}
+  <div class="encadre success"><strong class="titre">Registre cohérent</strong>Chaque producteur de « {{ onglet_planteurs }} » a au moins une parcelle et chaque parcelle de « {{ onglet_parcelles }} » a son producteur : rien à retirer.</div>
+{% else %}
+<form method="post">{% csrf_token %}
+  {% if sans %}
+  <section class="carte">
+    <h2>Producteurs sans parcelle ({{ nb_sans }})</h2>
+    <p class="sous-titre">Cochez ceux à retirer · « Ligne OCEAN » = ligne Excel de l'onglet « {{ onglet_planteurs }} »</p>
+    {% if n_verif_pl %}<div class="encadre info">{{ n_verif_pl }} producteur(s) ont des parcelles dans « Per farm » sous un code écrit autrement (tiret, espace, zéro…). Ils ne sont pas cochés : vérifiez avant de les retirer.</div>{% endif %}
+    {% include "interface/_cochables.html" with lignes=sans colonnes=col_pl_courts nom_r="pl" libelle_r="Retirer" nom_v="" %}
+  </section>
+  {% endif %}
+  {% if orph %}
+  <section class="carte">
+    <h2>Parcelles sans producteur ({{ nb_orph }})</h2>
+    <p class="sous-titre">Cochez celles à retirer · « Ligne OCEAN » = ligne Excel de l'onglet « {{ onglet_parcelles }} »</p>
+    {% if n_verif_pa %}<div class="encadre info">{{ n_verif_pa }} parcelle(s) ont leur producteur dans « Per farmer » sous un code écrit autrement (tiret, espace, zéro…). Elles ne sont pas cochées : vérifiez avant de les retirer.</div>{% endif %}
+    {% include "interface/_cochables.html" with lignes=orph colonnes=col_pa_courts nom_r="pa" libelle_r="Retirer" nom_v="" %}
+  </section>
+  {% endif %}
+  <section class="carte">
+    <h2>Registre nettoyé</h2>
+    <p class="sous-titre">Copie du registre chargé sans les lignes cochées</p>
+    <button type="submit" class="principal" data-telechargement data-confirmer="Télécharger une copie du registre sans les lignes cochées ? Le fichier chargé n'est pas modifié.">⬇ Télécharger le registre sans les lignes cochées (Excel)</button>
+  </section>
+</form>
+{% endif %}
+{% endblock %}

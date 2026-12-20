@@ -1,0 +1,3 @@
+{% if barres %}<div class="barres" role="img" aria-label="{{ libelle_barres }}">
+{% for b in barres %}<span>{{ b.libelle }}</span><div class="barre" style="width: {{ b.largeur }}%; background: {{ b.couleur }}"></div><span class="num">{{ b.valeur }}</span>
+{% endfor %}</div>{% endif %}

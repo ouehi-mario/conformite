@@ -1,0 +1,19 @@
+<div class="actions">
+  <button type="button" data-cocher="{{ nom_r }}" data-etat="1">Tout cocher « {{ libelle_r }} »</button>
+  <button type="button" data-cocher="{{ nom_r }}" data-etat="0">Tout décocher</button>
+  {% if nom_v %}<button type="button" data-cocher="{{ nom_v }}" data-etat="1">Tout cocher « Remplacer par le RA »</button>
+  <button type="button" data-cocher="{{ nom_v }}" data-etat="0">Tout décocher</button>{% endif %}
+</div>
+<div class="defile">
+<table class="donnees">
+  <thead><tr><th scope="col">{{ libelle_r }}</th>{% if nom_v %}<th scope="col">Remplacer par le RA</th>{% endif %}{% for c in colonnes %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for l in lignes %}<tr>
+    <td><input type="checkbox" name="{{ nom_r }}" value="{{ l.ligne }}"{% if l.r %} checked{% endif %} aria-label="{{ libelle_r }} la ligne {{ l.ligne }}"></td>
+    {% if nom_v %}<td><input type="checkbox" name="{{ nom_v }}" value="{{ l.ligne }}"{% if l.v %} checked{% endif %} aria-label="Remplacer par le RA la ligne {{ l.ligne }}"></td>{% endif %}
+    {% for c in l.cellules %}<td{% if c.num %} class="num"{% endif %}>{{ c.texte }}</td>{% endfor %}
+  </tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="discret">{{ lignes|length }} ligne(s).</p>

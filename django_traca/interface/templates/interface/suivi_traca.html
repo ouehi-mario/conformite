@@ -1,0 +1,80 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">Reproduction de la feuille « SUIVI TRACA » : une ligne par planteur, un bloc par chargement (date, poids, sacs,
+  N° BA). Les sacs et les N° BA se saisissent directement dans le tableau.</p>
+{% include "interface/_source.html" %}
+<h2>{{ titre }}</h2>
+<p class="discret">{{ explication }}</p>
+{% include "interface/_metriques.html" %}
+{% include "interface/_alertes.html" %}
+{% if ajoutes %}<p class="discret">{{ ajoutes|length }} producteur(s) ajouté(s) en bas du suivi : {{ ajoutes|join:", " }}</p>{% endif %}
+
+<div class="grille-2">
+  {% include "interface/_metriques.html" with metriques=totaux %}
+  <div class="boite" role="img" aria-label="Pourcentage livré : {{ jauge.texte }} de l'estimation">
+    <div class="libelle discret">% LIV · livré / estimation</div>
+    <div class="jauge-valeur">{{ jauge.texte }}</div>
+    <div class="jauge">
+      <div class="zone-verte" style="width: {{ jauge.seuil }}%"></div>
+      <div class="zone-orange" style="left: {{ jauge.seuil }}%; width: {{ jauge.reste }}%"></div>
+      <div class="rempli" style="width: {{ jauge.largeur }}%; background: {{ jauge.couleur }}"></div>
+    </div>
+    <p class="legende"><span>Échelle 0 → {{ jauge.maxi }} %</span><span class="green">✓ sous {{ jauge.seuil_txt }}</span>
+      <span class="orange">⚠ alerte à partir de {{ jauge.seuil_txt }}</span><span class="red">✕ au-delà de 100 %</span></p>
+  </div>
+</div>
+
+<div class="actions">
+  <a class="bouton principal" href="{% url_avec request telecharger='excel' %}">⬇ Télécharger la feuille SUIVI TRACA (Excel, même mise en page)</a>
+  <a class="bouton" href="{% url_avec request telecharger='pdf' %}" title="Producteurs en alerte, en dépassement et hors registre, avec leurs lots, dates, volumes et estimations.">⬇ Rapport de suivi (PDF)</a>
+</div>
+
+<section class="carte">
+  <h2>Feuille SUIVI TRACA</h2>
+  <p class="sous-titre">Une ligne par planteur · NBRE SACS et N° BA modifiables (cases blanches), puis « Enregistrer les saisies »</p>
+  <form method="get" class="filtres">
+    {% include "interface/_choix.html" with nom="obs" titre="OBSERVATION" options=obs_opts choisis=obs vide="Toutes" %}
+    {% include "interface/_choix.html" with nom="section" titre="SECTION" options=sections_toutes choisis=sections vide="Toutes" %}
+    {% include "interface/_choix.html" with nom="lots" titre="Chargements affichés" options=lots_opts vide="Tous les chargements" %}
+    <div><label for="q">Rechercher (code ou nom)</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="ex. SOCA-0929"></div>
+    <div><label for="ctrl">Contrôle code livraison</label>
+      <select id="ctrl" name="ctrl">{% for f in filtres_reg %}<option{% if f == filtre_reg %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></div>
+    <div><label for="ordre">Ordre des lignes (aussi dans l'Excel)</label>
+      <select id="ordre" name="ordre">{% for o in ordres %}<option{% if o == ordre %} selected{% endif %}>{{ o }}</option>{% endfor %}</select></div>
+    <div><label for="ajouter">Producteurs livrés absents du registre</label>
+      <select id="ajouter" name="ajouter"><option value="1"{% if ajouter %} selected{% endif %}>Ajoutés en bas</option><option value="0"{% if not ajouter %} selected{% endif %}>Non affichés</option></select></div>
+    <button type="submit">Filtrer</button> <a href="?">Réinitialiser</a>
+  </form>
+
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="action" value="saisies">
+    <div class="defile" style="max-height: 640px">
+    <table class="donnees">
+      <thead><tr>{% for c in colonnes %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for l in lignes %}<tr>{% for c in l.cellules %}{% if c.saisie %}<td><input type="text" name="{{ c.saisie }}" value="{{ c.valeur }}"{% if c.num %} class="sacs" inputmode="numeric"{% endif %} aria-label="{{ c.libelle }}"></td>{% elif c.jauge %}<td class="cellule-jauge {{ c.classe }}"><span class="mini-jauge" aria-hidden="true"><span class="mini-barre niveau-{{ c.jauge.niveau }}" style="width: {{ c.jauge.largeur }}%"></span></span><span class="mini-texte">{{ c.texte }}</span></td>{% else %}<td class="{% if c.num %}num {% endif %}{{ c.classe }}">{{ c.texte }}</td>{% endif %}{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% for l in lignes %}<input type="hidden" name="cle_{{ l.k }}" value="{{ l.cle }}">{% endfor %}
+    {% if page.pages > 1 %}<div class="pagination">
+      {% if page.precedente %}<a class="bouton" href="{{ page.precedente }}">← Précédentes</a>{% endif %}
+      <span>Lignes {{ page.debut }} à {{ page.fin }} sur {{ page.total }} · page {{ page.page }} / {{ page.pages }} (enregistrez avant de changer de page)</span>
+      {% if page.suivante %}<a class="bouton" href="{{ page.suivante }}">Suivantes →</a>{% endif %}
+    </div>{% endif %}
+    <div class="actions"><button type="submit">Enregistrer les saisies</button>
+      <span class="discret">{{ nb_lignes }} ligne(s) · {{ nb_chargements }} chargement(s) affiché(s) · {{ garde }}</span></div>
+  </form>
+
+  <details><summary>Reprendre les saisies d'une feuille SUIVI TRACA exportée</summary>
+    <p class="discret">Les NBRE SACS et N° BA de la feuille importée sont ajoutés au suivi ; pour un même planteur et un même chargement, ils remplacent la saisie en cours.</p>
+    <form method="post" enctype="multipart/form-data" class="actions">{% csrf_token %}
+      <input type="hidden" name="action" value="reprise">
+      <input type="file" name="feuille" accept=".xlsx,.xlsm" required aria-label="Feuille SUIVI TRACA">
+      <button type="submit">Reprendre les saisies</button>
+    </form>
+  </details>
+</section>
+{% endblock %}

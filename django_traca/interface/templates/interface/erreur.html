@@ -1,0 +1,5 @@
+{% extends "interface/base.html" %}
+{% block contenu %}
+<div class="encadre error" role="alert"><strong class="titre">{{ titre_erreur }}</strong>{{ texte }}</div>
+<p><a class="bouton" href="{% url 'fichiers' %}">Vérifier les fichiers chargés</a></p>
+{% endblock %}

@@ -1,0 +1,50 @@
+{% load traca %}<section class="carte carte-fichier{% if c.nom %} est-charge{% endif %}">
+  <div class="carte-entete">
+    <h2><span class="pastille-fichier">{% icone c.icone 20 %}</span>{{ c.titre }}</h2>
+    {% if c.nom %}<span class="badge green">✓ Chargé</span>
+    {% elif facultatif %}<span class="badge gray">Facultatif</span>
+    {% else %}<span class="badge orange">À charger</span>{% endif %}
+  </div>
+  <dl class="infos-fichier">
+    <dt>Contenu attendu</dt><dd>{{ c.attendu }}</dd>
+    <dt>Utilisé par</dt><dd>{{ c.utilise }}</dd>
+  </dl>
+
+  {% if c.nom %}
+  <div class="fichier-charge">
+    <span class="ico-ok" aria-hidden="true">{% icone "ok" 20 %}</span>
+    <span class="fichier-nom"><strong title="{{ c.nom }}">{{ c.nom }}</strong><span>{{ c.taille }}</span></span>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="oublier"><input type="hidden" name="role" value="{{ c.role }}">
+      <button type="submit" class="lien">Retirer</button></form>
+  </div>
+  {% if c.role == "ocean" and feuilles %}
+  <form method="post" class="champ-ligne">{% csrf_token %}<input type="hidden" name="action" value="feuille">
+    <label for="feuille">Feuille du registre utilisée par les pages de livraison</label>
+    <div class="ligne"><select id="feuille" name="feuille">{% for f in feuilles %}<option{% if f == feuille %} selected{% endif %}>{{ f }}</option>{% endfor %}</select>
+      <button type="submit">Choisir</button></div>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% if c.nom %}<details class="remplacer"><summary>Remplacer ce fichier</summary><div class="remplacer-corps">{% endif %}
+  <form method="post" enctype="multipart/form-data" class="depot">{% csrf_token %}
+    <input type="hidden" name="action" value="deposer"><input type="hidden" name="role" value="{{ c.role }}">
+    <label class="zone-depot" for="f-{{ c.role }}">
+      <span class="zone-ico" aria-hidden="true">{% icone "fichiers" 26 %}</span>
+      <span class="zone-titre">Glissez le fichier ici ou <u>parcourez</u></span>
+      <span class="zone-nom" data-nom>Classeur .xlsx ou .xlsm · 50 Mo au plus</span>
+      <input id="f-{{ c.role }}" class="champ-fichier" type="file" name="fichier" accept=".xlsx,.xlsm" required>
+    </label>
+    <button type="submit" class="principal">{% icone "plus" 16 %} Importer</button>
+  </form>
+
+  {% if c.locaux %}
+  <form method="post" class="champ-ligne">{% csrf_token %}
+    <input type="hidden" name="action" value="local"><input type="hidden" name="role" value="{{ c.role }}">
+    <label for="l-{{ c.role }}">{% icone "poste" 16 %} Ou un fichier déjà présent sur ce poste</label>
+    <div class="ligne"><select id="l-{{ c.role }}" name="index">{% for l in c.locaux %}<option value="{{ l.index }}"{% if l.choisi %} selected{% endif %}>{{ l.nom }}</option>{% endfor %}</select>
+      <button type="submit">Utiliser</button></div>
+  </form>
+  {% endif %}
+  {% if c.nom %}</div></details>{% endif %}
+</section>

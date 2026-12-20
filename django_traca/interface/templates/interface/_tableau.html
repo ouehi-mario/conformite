@@ -1,0 +1,20 @@
+{% if t.total %}
+<div class="defile">
+<table class="donnees">
+  <thead><tr>{% for c in t.colonnes %}<th scope="col"{% if c in t.numeriques %} class="num"{% endif %}>{{ c }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for ligne in t.lignes %}<tr>{% for c in ligne %}<td class="{% if c.num %}num {% endif %}{{ c.classe }}">{% if c.lien %}<a href="{{ c.lien }}">{{ c.texte }}</a>{% else %}{{ c.texte }}{% endif %}</td>{% endfor %}</tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if t.pages > 1 %}
+<div class="pagination">
+  {% if t.precedente %}<a class="bouton" href="{{ t.precedente }}">← Précédentes</a>{% endif %}
+  <span>Lignes {{ t.debut }} à {{ t.fin }} sur {{ t.total }} · page {{ t.page }} / {{ t.pages }}</span>
+  {% if t.suivante %}<a class="bouton" href="{{ t.suivante }}">Suivantes →</a>{% endif %}
+</div>
+{% endif %}
+{% else %}
+<p class="vide">Aucune ligne à afficher{% if t.filtre %} avec ces filtres{% endif %}.</p>
+{% endif %}

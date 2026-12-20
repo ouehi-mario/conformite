@@ -1,0 +1,12 @@
+{% load traca %}<div class="metriques">
+{% for m in metriques %}
+  {% firstof m.icone m.statut|icone_statut as ic %}
+  <div class="metrique accent-{{ m.accent|default:m.statut }}"{% if m.aide %} title="{{ m.aide }}"{% endif %}>
+    <span class="pastille" aria-hidden="true">{% icone ic 24 %}</span>
+    <div class="valeur">{{ m.valeur }}</div>
+    <div class="libelle">{{ m.libelle }}</div>
+    {% if m.delta %}<span class="delta {{ m.statut }}">{{ m.delta }}</span>{% endif %}
+    {% if m.note %}<div class="note">{{ m.note }}</div>{% endif %}
+  </div>
+{% endfor %}
+</div>

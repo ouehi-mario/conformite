@@ -1,0 +1,113 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block titre %}<h1>Tableau de bord</h1>{% endblock %}
+{% block contenu %}
+<div class="bandeau-campagne">
+  <div class="gauche">
+    <span class="pilule-campagne">{% icone "calendrier" 18 %} Campagne {{ campagne }}{% if taux %} — Livré {{ taux.taux }}{% endif %}</span>
+    <span class="discret">{{ periode_campagne }}</span>
+  </div>
+  <div class="actions">
+    {% if a_registre and a_livraisons %}
+    <a class="bouton contour" href="{% url 'suivi_traca' %}?telecharger=pdf" data-telechargement>{% icone "pdf" 18 %} Télécharger le rapport PDF</a>
+    {% endif %}
+    <a class="bouton principal" href="{% url 'fichiers' %}">{% icone "plus" 18 %} Charger des fichiers</a>
+  </div>
+</div>
+
+{% if erreur_src %}<div class="encadre error"><span class="titre">Lecture impossible</span>{{ erreur_src }}</div>{% endif %}
+
+{% if kpis %}
+  {% include "interface/_metriques.html" with metriques=kpis %}
+{% else %}
+<div class="encadre info"><span class="titre">Aucun fichier chargé</span>Chargez le registre OCEAN et les fichiers de
+  livraison pour afficher les chiffres de la campagne · <a href="{% url 'fichiers' %}">Fichiers de la campagne</a></div>
+{% endif %}
+
+<div class="grille-3">
+  <section class="carte">
+    <div class="carte-entete"><h2>{% icone "graphique" 20 %} Taux de livraison global</h2></div>
+    {% if taux %}
+      <div class="anneau" style="--p: {{ taux.p }}; --c: {{ taux.couleur }}" role="img" aria-label="Livré : {{ taux.taux }} de l'estimation">
+        <div><span class="grand">{{ taux.taux }}</span><span class="petit">de l'estimation</span></div>
+      </div>
+      <div class="duo">
+        <div><div class="lib">Attendu (estimation)</div><div class="val">{{ taux.attendu }} kg</div></div>
+        <div><div class="lib">Livré</div><div class="val vert">{{ taux.livre }} kg</div></div>
+      </div>
+      {% if taux.alerte %}<p class="discret" style="margin-top:.8rem">⚠ {{ taux.alerte }} · <a href="{% url 'suivi_traca' %}">SUIVI TRACA</a></p>{% endif %}
+    {% else %}
+      <div class="etat-vide"><span class="rond gris">{% icone "graphique" 22 %}</span>
+        <p>Calculé avec le registre OCEAN et les fichiers de livraison.</p><a href="{% url 'fichiers' %}">Charger les fichiers</a></div>
+    {% endif %}
+  </section>
+
+  <section class="carte">
+    <div class="carte-entete"><h2>{% icone "interdit" 20 %} Livreurs hors registre</h2>
+      {% if nb_hors %}<span class="badge red">{{ nb_hors }}</span>{% endif %}</div>
+    {% if nb_hors is None %}
+      <div class="etat-vide"><span class="rond gris">{% icone "interdit" 22 %}</span>
+        <p>Calculé avec le registre OCEAN et les fichiers de livraison.</p></div>
+    {% elif nb_hors %}
+      <ul class="liste-lignes">
+        {% for h in hors_liste %}
+        <li><span><span class="titre-ligne">{{ h.code }}</span><br><span class="sous">a livré sans être au registre</span></span>
+          <span class="chiffre rouge">{{ h.poids }} kg</span></li>
+        {% endfor %}
+      </ul>
+      <p style="margin:1.6rem 0 0"><a href="{% url 'controle_registre' %}">Voir les {{ nb_hors }} livreurs dans Contrôle registre →</a></p>
+    {% else %}
+      <div class="etat-vide"><span class="rond">{% icone "ok" 22 %}</span><p><strong>Aucun livreur hors registre</strong></p></div>
+    {% endif %}
+  </section>
+
+  <section class="carte">
+    <div class="carte-entete"><h2>{% icone "livraisons" 20 %} Derniers lots livrés</h2>
+      <a class="bouton principal" href="{% url 'fichiers' %}">{% icone "plus" 16 %} Importer</a></div>
+    {% if derniers %}
+      <ul class="liste-lignes">
+        {% for d in derniers %}
+        <li><span><span class="titre-ligne">{{ d.lot }}</span><br><span class="sous">{{ d.date }} · {{ d.lignes }} ligne(s)</span></span>
+          <span class="chiffre">{{ d.poids }} kg</span></li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="etat-vide"><span class="rond gris">{% icone "camion" 22 %}</span><p>Aucun fichier de livraison chargé.</p></div>
+    {% endif %}
+  </section>
+</div>
+
+<section class="carte">
+  <div class="carte-entete"><h2>{% icone "conformite" 20 %} Conformité RA / Fairtrade</h2>
+    <a href="{% url 'conformite' %}">Ouvrir la conformité →</a></div>
+  {% if conf_erreur %}<div class="encadre error">{{ conf_erreur }}</div>
+  {% elif conformite %}{% include "interface/_metriques.html" with metriques=conformite %}
+  {% else %}<p class="discret">Chargez le registre OCEAN et un référentiel RA ou Fairtrade pour contrôler les planteurs.</p>{% endif %}
+</section>
+
+<section class="carte">
+  <div class="carte-entete"><h2>{% icone "eclair" 20 %} Actions rapides</h2></div>
+  <div class="actions-rapides">
+    {% for a in actions %}
+    <a href="{% url a.url %}"><span class="pastille">{% icone a.url 20 %}</span><span><span class="etape">{{ a.etape }}</span>{{ a.libelle }}</span></a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="carte">
+  <div class="carte-entete"><h2>{% icone "fichiers" 20 %} Fichiers chargés</h2>
+    <a href="{% url 'fichiers' %}">Charger ou changer →</a></div>
+  <div class="grille">
+    {% for f in fichiers_charges %}
+    <div class="boite"><strong>{{ f.libelle }}</strong><br>
+      {% if f.nom %}<span class="discret">{{ f.nom }}</span><br><span class="badge green">✓ chargé{% if f.lignes %} · {{ f.lignes }} lignes{% endif %}</span>
+      {% else %}<span class="badge gray">non chargé</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="discret" style="margin:.9rem 0 0">Couleurs :
+    <span class="badge green">{{ reperes_couleurs.0 }}</span> <span class="badge orange">{{ reperes_couleurs.1 }}</span>
+    <span class="badge red">{{ reperes_couleurs.2 }}</span> <span class="badge blue">{{ reperes_couleurs.3 }}</span>
+    · Les fichiers sources ne sont jamais modifiés : chaque résultat est une copie à télécharger.</p>
+</section>
+{% endblock %}

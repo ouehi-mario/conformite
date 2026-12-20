@@ -1,0 +1,8 @@
+<p class="discret">Données utilisées — {{ source.texte }} · <a href="{% url 'fichiers' %}">changer les fichiers</a></p>
+{% if source.ignores %}<div class="encadre warning">Fichiers ignorés : {{ source.ignores|join:" ; " }}</div>{% endif %}
+{% for d in source.details %}
+<details><summary>{{ d.titre }}</summary>
+  <p class="discret">{{ d.texte }}</p>
+  {% include "interface/_tableau.html" with t=d.table %}
+</details>
+{% endfor %}

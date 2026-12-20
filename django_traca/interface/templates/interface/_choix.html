@@ -1,0 +1,8 @@
+{% load traca %}<div class="champ"><label class="titre-champ" id="lib-{{ nom }}">{{ titre }}</label>
+<details class="choix">
+  <summary aria-describedby="lib-{{ nom }}" data-vide="{{ vide|default:'Tous' }}">{{ vide|default:"Tous" }}</summary>
+  <div class="liste" role="group" aria-labelledby="lib-{{ nom }}">
+    <div class="outils"><button type="button" class="lien" data-tout="1">Tout cocher</button><button type="button" class="lien" data-tout="0">Aucun</button></div>
+    {% with sel=choisis|default:"" %}{% for o in options|options_choix:sel %}<label><input type="checkbox" name="{{ nom }}" value="{{ o.valeur }}"{% if o.coche %} checked{% endif %}>{{ o.libelle }}</label>{% empty %}<p class="discret">Aucune valeur.</p>{% endfor %}{% endwith %}
+  </div>
+</details></div>

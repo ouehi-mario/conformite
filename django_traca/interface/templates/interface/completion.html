@@ -1,0 +1,61 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">Chaque colonne de la référence est recherchée dans le registre (casse, accents et espaces ignorés).
+  <strong>Présente : on n'y touche pas. Absente : elle est ajoutée à droite, avec l'en-tête de la référence, et remplie.</strong>
+  Exception (option ci-dessous) : Aire, Rendement moyen et Estimation moyenne de « Per farm » sont remplacés par les valeurs FT,
+  sinon RA. Le registre chargé n'est jamais modifié : le résultat est une copie.</p>
+
+<section class="carte">
+  <h2>Fichiers utilisés</h2>
+  <ul>
+    <li>Registre à compléter : <strong>{{ nom_reg }}</strong>{% if role_reg == "a_completer" %} (fichier propre de la page Conformité){% endif %}</li>
+    <li>Référence : <strong>{{ nom_ref }}</strong></li>
+    <li>Référentiel Fairtrade : {% if nom_ft %}<strong>{{ nom_ft }}</strong>{% else %}<span class="discret">non chargé</span>{% endif %}</li>
+    <li>Référentiel RA : {% if nom_ra %}<strong>{{ nom_ra }}</strong>{% else %}<span class="discret">non chargé</span>{% endif %}</li>
+  </ul>
+  <p class="discret">Les référentiels FT et RA donnent la Certification (« FT/RA » si le code est dans les deux, sinon « FT » ou « RA ») et
+    servent de secours quand « Per farm » n'a pas de valeur. Un seul suffit. <a href="{% url 'fichiers' %}">Changer les fichiers</a></p>
+  <form method="get" class="actions">
+    <label for="remplacer">Remplacer dans « Per farm » l'Aire, le Rendement moyen et l'Estimation moyenne par les valeurs des référentiels</label>
+    <select id="remplacer" name="remplacer"><option value="1"{% if remplacer %} selected{% endif %}>Oui</option><option value="0"{% if not remplacer %} selected{% endif %}>Non</option></select>
+    <button type="submit">Appliquer</button>
+  </form>
+</section>
+
+{% include "interface/_alertes.html" %}
+{% if a_telecharger %}<div class="actions"><a class="bouton principal" href="{% url_avec request telecharger='complete' %}">⬇ Télécharger le registre complété (Excel)</a></div>{% endif %}
+{% include "interface/_metriques.html" %}
+
+<section class="carte">
+  <h2>Colonnes de la référence</h2>
+  <p class="sous-titre">Statut de chaque colonne, règle de remplissage et source des valeurs</p>
+  {% include "interface/_onglets.html" %}
+  {% include "interface/_tableau.html" with t=rapport %}
+</section>
+
+{% if apercu %}
+<section class="carte">
+  <h2>Aperçu du registre complété</h2>
+  <p class="sous-titre">Colonnes ajoutées (en fin de tableau) ou remplacées · « Ligne » = ligne Excel</p>
+  {% include "interface/_onglets.html" with onglets=apercu.onglets %}
+  <p>{% if apercu.toutes %}<a href="{% url_avec request toutes='' %}">Seulement les colonnes ajoutées ou remplacées</a>{% else %}<a href="{% url_avec request toutes=1 %}">Afficher toutes les colonnes</a>{% endif %}</p>
+  {% include "interface/_tableau.html" with t=apercu.table %}
+</section>
+{% endif %}
+
+<section class="carte">
+  <h2>Export du registre après traitement</h2>
+  <p class="sous-titre">Deux formats : le registre chargé enrichi, ou un nouveau registre au format de la référence</p>
+  {% if erreur_format %}<div class="encadre error"><strong class="titre">Format de la référence impossible</strong>{{ erreur_format }}</div>{% endif %}
+  {% if bilan %}
+  <p class="discret"><strong>Nouveau registre au format de la référence</strong> : le modèle de référence rempli avec les données traitées —
+    seulement ses onglets et ses colonnes, dans son ordre. Les colonnes propres au registre chargé ne sont pas reprises.</p>
+  {% include "interface/_tableau.html" with t=bilan %}
+  {% endif %}
+  <div class="actions">
+    {% if bilan %}<a class="bouton" href="{% url_avec request telecharger='nouveau' %}">⬇ Nouveau registre au format de la référence (Excel)</a>{% endif %}
+    <a class="bouton" href="{% url_avec request telecharger='complete' %}">⬇ Registre chargé enrichi (Excel)</a>
+  </div>
+</section>
+{% endblock %}

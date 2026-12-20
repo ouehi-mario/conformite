@@ -1,0 +1,65 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">Les producteurs qui ont livré sont-ils dans le registre ? Livreurs hors registre avec le code du registre suggéré,
+  détail de leurs livraisons, planteurs sans livraison et bilan par lot.</p>
+{% include "interface/_source.html" %}
+
+<form method="get" class="carte filtres">
+  <div><label>Registre de contrôle</label><div class="puces">
+    <label><input type="radio" name="reference" value="OCEAN"{% if reference == "OCEAN" %} checked{% endif %}><span>Registre OCEAN</span></label>
+    <label><input type="radio" name="reference" value="RA"{% if reference == "RA" %} checked{% endif %}><span>Registre RA</span></label></div></div>
+  {% include "interface/_choix.html" with nom="lot" titre="Lots d'export contrôlés" options=lots_tries choisis=lots vide="Tous les lots" %}
+  <button type="submit">Appliquer</button> <a href="?">Tous les lots</a>
+</form>
+{% if info_ra %}<p class="discret">{{ info_ra }}</p>{% endif %}
+
+{% include "interface/_metriques.html" %}
+{% include "interface/_alertes.html" %}
+{% if a_hors %}<div class="actions"><a class="bouton principal" href="{% url_avec request telecharger='hors' %}">⬇ Télécharger les {{ nb_hors }} producteurs hors registre (Excel)</a>
+  <span class="discret">Onglets : Résumé, Producteurs hors registre et Livraisons hors registre. Tient compte du filtre de lots.</span></div>{% endif %}
+
+<section class="carte">
+  <h2>Producteurs ayant livré</h2>
+  <p class="sous-titre">Cliquez sur un Farmer_ID pour voir ses livraisons</p>
+  <form method="get" class="filtres">
+    {% for k, v in request.GET.lists %}{% if k == "lot" or k == "reference" %}{% for x in v %}<input type="hidden" name="{{ k }}" value="{{ x }}">{% endfor %}{% endif %}{% endfor %}
+    <div><label for="statut">Afficher</label><select id="statut" name="statut">{% for s in statuts %}<option{% if s == statut %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label for="sugg">Suggestion</label><select id="sugg" name="sugg">{% for s in suggs %}<option{% if s == sugg %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    <div><label for="q">Rechercher (code ou plantation)</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="ex. SOCA-0929"></div>
+    <button type="submit">Filtrer</button>
+  </form>
+  {% include "interface/_tableau.html" with t=table %}
+  <div class="actions"><span class="discret">{{ resume }}</span>
+    <a class="bouton" href="{% url_avec request telecharger='affiches' %}">⬇ Télécharger les producteurs affichés (Excel)</a></div>
+  {% if livraisons_choisi %}
+  <h3 id="livraisons-producteur">{{ choisi }}</h3>
+  {% include "interface/_tableau.html" with t=livraisons_choisi %}
+  {% endif %}
+</section>
+
+<section class="carte">
+  <h2>Planteurs du registre sans livraison</h2>
+  <p class="sous-titre">{{ nb_sans }} planteur(s) sur {{ nb_reg }} n'ont aucune livraison{{ dans_lots }}</p>
+  {% if sans_vide %}
+    <div class="encadre success">Tous les planteurs du registre ont livré{{ dans_lots }}.</div>
+  {% else %}
+  <form method="get" class="filtres">
+    {% for k, v in request.GET.lists %}{% if k != "sl_section" and k != "sl_q" and k != "p_sl" %}{% for x in v %}<input type="hidden" name="{{ k }}" value="{{ x }}">{% endfor %}{% endif %}{% endfor %}
+    {% include "interface/_choix.html" with nom="sl_section" titre="Section" options=sections_sl_toutes choisis=sections_sl vide="Toutes" %}
+    <div><label for="sl_q">Rechercher (code ou nom)</label><input id="sl_q" type="search" name="sl_q" value="{{ q_sl }}" placeholder="ex. ECA0001 ou KONAN"></div>
+    <button type="submit">Filtrer</button>
+  </form>
+  {% include "interface/_tableau.html" with t=table_sans %}
+  <div class="actions"><span class="discret">{{ resume_sans }}</span>
+    <a class="bouton" href="{% url_avec request telecharger='sans' %}">⬇ Télécharger les planteurs sans livraison (Excel)</a></div>
+  {% endif %}
+</section>
+
+<section class="carte">
+  <h2>Hors registre par lot d'export</h2>
+  <p class="sous-titre">Poids livré par des producteurs absents du registre</p>
+  {% include "interface/_barres.html" with barres=barres_lots libelle_barres="Poids hors registre par lot (kg)" %}
+  {% include "interface/_tableau.html" with t=par_lot %}
+</section>
+{% endblock %}

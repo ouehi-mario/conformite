@@ -15,3 +15,8 @@ __pycache__/
 ~$*
 test/
 saisies_suivi_traca.json
+
+# Version Django : fichiers chargés par chaque navigateur (données des producteurs) et clé secrète locale
+django_traca/espaces/
+django_traca/.cle_secrete
+django_traca/collecte_static/

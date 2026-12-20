@@ -1,0 +1,51 @@
+{% extends "interface/base.html" %}
+{% block contenu %}
+<p class="intro">Une parcelle est <strong>mal rattachée</strong> quand son code plantation désigne un autre planteur que son
+  « Farmer Code » (ex. « CL-0025 _P1 » rangée sous CL-0026). Le RA sert de preuve : elle est proposée <strong>au rattachement</strong>
+  si le planteur de son code est dans « Per farmer » et si sa superficie (± {{ tol_ha }} ha) <strong>et</strong> ses coordonnées
+  (± {{ tol_gps }}°, environ 200 m) concordent avec une unité de ce planteur dans le RA, et pas avec le planteur actuel. Sinon elle
+  est <strong>à vérifier</strong>. <strong>Les fichiers chargés ne sont jamais modifiés.</strong></p>
+{% include "interface/_metriques.html" %}
+{% if vide %}
+  <div class="encadre success"><strong class="titre">Rien à rattacher</strong>Chaque parcelle de « {{ onglet_parcelles }} » est rangée sous le planteur de son code plantation.</div>
+{% else %}
+<div class="encadre warning">Faites le rattachement <strong>avant</strong> de retirer les producteurs sans parcelle : le décalage se fait
+  en chaîne, et un producteur qui paraît sans parcelle a souvent la sienne rangée sous un voisin.</div>
+{% for a in avertissements %}<div class="encadre warning" role="alert">{{ a }}</div>{% endfor %}
+<form method="post">{% csrf_token %}
+  {% if auto %}
+  <section class="carte">
+    <h2>À rattacher</h2>
+    <p class="sous-titre">Preuves du RA concordantes · décochez une parcelle pour la laisser où elle est · « Ligne OCEAN » = ligne Excel de « {{ onglet_parcelles }} »</p>
+    {% include "interface/_cochables.html" with lignes=auto colonnes=colonnes_auto nom_r="r" libelle_r="Rattacher" nom_v="" %}
+  </section>
+  {% endif %}
+  {% if verif %}
+  <section class="carte">
+    <h2>À vérifier</h2>
+    <p class="sous-titre">Preuves insuffisantes ou contradictoires · cochez une parcelle après vérification pour la rattacher au planteur proposé</p>
+    {% if n_rempl != "0" %}<div class="encadre info"><strong>{{ n_rempl }} parcelle(s) ont une superficie ou un GPS différents du RA.</strong>
+      « Remplacer par le RA » reprend dans « Per farm » la superficie, la latitude et la longitude de l'unité RA du planteur proposé ;
+      l'estimation devient rendement × superficie. Le polygone (wkt_geom) n'est pas modifié.</div>{% endif %}
+    {% include "interface/_cochables.html" with lignes=verif colonnes=colonnes_verif nom_r="r2" libelle_r="Rattacher" nom_v="v" %}
+  </section>
+  {% endif %}
+  <section class="carte">
+    <h2>Registre rattaché</h2>
+    <p class="sous-titre">Copie du registre chargé · « Per farm » : Farmer Code, genre et section des parcelles cochées, valeurs reprises du RA ·
+      « Per farmer » : totaux recalculés · cellules modifiées en orange, détail dans l'onglet « Modifications »</p>
+    {% if selection %}<p class="discret">Sélection : {{ selection.choisies }} parcelle(s) à rattacher · {{ selection.remplacees }} à remplacer par le RA.</p>{% endif %}
+    <div class="actions">
+      <button type="submit" name="action" value="registre" class="principal" data-telechargement data-confirmer="Télécharger une copie du registre avec les parcelles cochées rattachées ? Le fichier chargé n'est pas modifié.">⬇ Télécharger le registre rattaché (Excel)</button>
+      <button type="submit" name="action" value="liste" data-telechargement>⬇ Liste à vérifier (Excel)</button>
+      <button type="submit" name="action" value="apercu">Voir les totaux recalculés</button>
+    </div>
+    {% if recap %}
+    <h3>Totaux recalculés dans « {{ onglet_planteurs }} »</h3>
+    {% include "interface/_tableau.html" with t=recap %}
+    {% if sans_parcelle_apres and sans_parcelle_apres != "0" %}<div class="encadre info">Après rattachement, {{ sans_parcelle_apres }} planteur(s) n'ont plus de parcelle (totaux mis à 0). Vérifiez d'abord les parcelles « à vérifier » : la leur y est peut-être.</div>{% endif %}
+    {% endif %}
+  </section>
+</form>
+{% endif %}
+{% endblock %}

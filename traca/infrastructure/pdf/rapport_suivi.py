@@ -26,11 +26,11 @@ PRINCIPALE = colors.HexColor("#A52548")   # couleur principale de la charte (rou
 PRINCIPALE_CLAIR = colors.HexColor("#F6E8EC")
 ENCRE = colors.HexColor("#1F2A44")
 GRIS = colors.HexColor("#5B6080")
-FILET = colors.HexColor("#D9CDB8")
-BEIGE = colors.HexColor("#EFE6D5")        # arrière-plan des pages : beige moyen
-CELLULE = colors.white                    # tableaux en blanc sur le beige
-FOND = colors.HexColor("#F8F3EA")         # une ligne sur deux (par producteur / par lot) : beige très clair
-# Couleurs assez foncées pour un contraste d'au moins 4,5:1 sur le beige et sous un texte blanc (WCAG AA)
+FILET = colors.HexColor("#DADCE3")
+FOND_PAGE = colors.white                  # arrière-plan des pages : blanc
+CELLULE = colors.white                    # tableaux en blanc
+FOND = colors.HexColor("#F5F6F8")         # une ligne sur deux (par producteur / par lot) : gris très clair
+# Couleurs assez foncées pour un contraste d'au moins 4,5:1 sur le blanc et sous un texte blanc (WCAG AA)
 ORANGE = colors.HexColor("#9A5700")
 ROUGE = colors.HexColor("#B71C1C")
 VIOLET = colors.HexColor("#6A1B9A")
@@ -275,7 +275,7 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
     def _page(canvas, doc):
         canvas.saveState()
         largeur = doc.pagesize[0]
-        canvas.setFillColor(BEIGE)   # arrière-plan de toute la page, dessiné avant le contenu
+        canvas.setFillColor(FOND_PAGE)   # arrière-plan de toute la page, dessiné avant le contenu
         canvas.rect(0, 0, largeur, doc.pagesize[1], stroke=0, fill=1)
         canvas.setFillColor(PRINCIPALE)
         canvas.rect(0, 0, largeur, 1.1 * cm, stroke=0, fill=1)
@@ -287,7 +287,7 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
         canvas.restoreState()
 
     def _premiere_page(canvas, doc):
-        _page(canvas, doc)   # fond beige d'abord, le logo par-dessus
+        _page(canvas, doc)   # fond de page d'abord, le logo par-dessus
         if logo is not None and Path(logo).is_file():
             largeur = 5.2 * cm
             img = ImageReader(str(logo))

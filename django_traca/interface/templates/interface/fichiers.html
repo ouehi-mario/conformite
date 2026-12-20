@@ -1,0 +1,104 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">Chargez ici, une seule fois, les fichiers de la campagne : toutes les pages les utilisent. Chaque fichier est
+  copié dans votre espace de travail ; <strong>le fichier d'origine n'est jamais modifié</strong>. Classeurs Excel (.xlsx, .xlsm)
+  de 50 Mo au plus ; les macros ne sont jamais exécutées.</p>
+
+<section class="carte avancement">
+  <div class="avancement-tete">
+    <div>
+      <h2>Fichiers indispensables</h2>
+      <p class="sous-titre">{{ nb_requis_ok }} sur {{ nb_requis }} chargés{% if nb_requis_ok == nb_requis %} : toutes les pages sont utilisables{% endif %}</p>
+    </div>
+    <span class="avancement-chiffre{% if nb_requis_ok == nb_requis %} complet{% endif %}">{{ nb_requis_ok }}/{{ nb_requis }}</span>
+  </div>
+  <ul class="etapes-fichiers">
+    {% for r in requis %}<li class="{% if r.ok %}ok{% endif %}">{% if r.ok %}{% icone "ok" 16 %}{% else %}<span class="rond-vide" aria-hidden="true"></span>{% endif %}
+      {{ r.libelle }}<span class="visuellement-cache">{% if r.ok %} : chargé{% else %} : à charger{% endif %}</span></li>{% endfor %}
+  </ul>
+</section>
+
+<section class="carte">
+  <div class="carte-entete"><h2><span class="pastille-fichier">{% icone "livraisons" 20 %}</span>1. D'où viennent le registre et les livraisons ?</h2></div>
+  <form method="post" class="choix-source">{% csrf_token %}
+    <input type="hidden" name="action" value="mode">
+    <fieldset>
+      <legend class="visuellement-cache">Source du registre et des livraisons</legend>
+      <label class="option-source"><input type="radio" name="mode" value="{{ MODE_FICHIERS }}" data-soumettre{% if mode == MODE_FICHIERS %} checked{% endif %}>
+        <span><strong>Fichiers sources</strong><span>Registre OCEAN + un ou plusieurs fichiers de livraison (cas habituel)</span></span></label>
+      <label class="option-source"><input type="radio" name="mode" value="{{ MODE_OCEANTRACE }}" data-soumettre{% if mode == MODE_OCEANTRACE %} checked{% endif %}>
+        <span><strong>Classeur OceanTrace</strong><span>Un seul classeur avec les feuilles « Registre » et « Livraison »</span></span></label>
+    </fieldset>
+    <noscript><button type="submit">Appliquer</button></noscript>
+  </form>
+</section>
+
+<h2 class="titre-groupe">2. {% if mode == MODE_OCEANTRACE %}Classeur OceanTrace{% else %}Registre et livraisons{% endif %}</h2>
+<div class="grille-fichiers">
+  {% if mode == MODE_OCEANTRACE %}
+    {% include "interface/_carte_fichier.html" with c=cartes.oceantrace facultatif=False %}
+  {% endif %}
+  {% include "interface/_carte_fichier.html" with c=cartes.ocean facultatif=False %}
+  {% if mode != MODE_OCEANTRACE %}
+  <section class="carte carte-fichier{% if livraisons %} est-charge{% endif %}">
+    <div class="carte-entete">
+      <h2><span class="pastille-fichier">{% icone "camion" 20 %}</span>Fichiers de livraison</h2>
+      {% if livraisons %}<span class="badge green">✓ {{ livraisons|length }} fichier{{ livraisons|length|pluralize }}</span>
+      {% else %}<span class="badge orange">À charger</span>{% endif %}
+    </div>
+    <dl class="infos-fichier">
+      <dt>Contenu attendu</dt><dd>Un fichier par lot, ou un fichier compilé. Ils s'ajoutent aux fichiers déjà chargés (même nom : remplacé).</dd>
+      <dt>Utilisé par</dt><dd>Livraisons, Contrôle registre, SUIVI TRACA, tableau de bord</dd>
+    </dl>
+    {% if livraisons %}
+    <ul class="liste-fichiers">
+      {% for n in livraisons %}<li><span class="ico-ok" aria-hidden="true">{% icone "ok" 16 %}</span><span title="{{ n }}">{{ n }}</span></li>{% endfor %}
+    </ul>
+    <form method="post" class="retirer-tout">{% csrf_token %}<input type="hidden" name="action" value="retirer_livraisons">
+      <button type="submit" class="lien">Retirer tous les fichiers de livraison</button></form>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data" class="depot">{% csrf_token %}
+      <input type="hidden" name="action" value="livraisons">
+      <label class="zone-depot" for="f-liv">
+        <span class="zone-ico" aria-hidden="true">{% icone "fichiers" 26 %}</span>
+        <span class="zone-titre">Glissez un ou plusieurs fichiers ici ou <u>parcourez</u></span>
+        <span class="zone-nom" data-nom>Classeurs .xlsx ou .xlsm · 50 Mo au plus chacun</span>
+        <input id="f-liv" class="champ-fichier" type="file" name="fichiers" accept=".xlsx,.xlsm" multiple required>
+      </label>
+      <button type="submit" class="principal">{% icone "plus" 16 %} Ajouter</button>
+    </form>
+  </section>
+  {% endif %}
+</div>
+
+<h2 class="titre-groupe">3. Référentiels de certification</h2>
+<div class="grille-fichiers">
+  {% include "interface/_carte_fichier.html" with c=cartes.ra facultatif=False %}
+  {% include "interface/_carte_fichier.html" with c=cartes.ft facultatif=False %}
+</div>
+
+<h2 class="titre-groupe">4. Pour compléter le registre <span class="discret">(facultatif)</span></h2>
+<div class="grille-fichiers">
+  {% include "interface/_carte_fichier.html" with c=cartes.reference facultatif=True %}
+  {% if a_completer %}
+  <section class="carte carte-fichier est-charge">
+    <div class="carte-entete"><h2><span class="pastille-fichier">{% icone "conformite" 20 %}</span>Registre à compléter</h2>
+      <span class="badge green">✓ Chargé</span></div>
+    <dl class="infos-fichier">
+      <dt>Origine</dt><dd>Fichier propre envoyé par la page Conformité RA / FT</dd>
+      <dt>Utilisé par</dt><dd>Compléter le registre, à la place du registre OCEAN</dd>
+    </dl>
+    <div class="fichier-charge">
+      <span class="ico-ok" aria-hidden="true">{% icone "ok" 20 %}</span>
+      <span class="fichier-nom"><strong title="{{ a_completer }}">{{ a_completer }}</strong></span>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="oublier"><input type="hidden" name="role" value="a_completer">
+        <button type="submit" class="lien">Retirer</button></form>
+    </div>
+  </section>
+  {% endif %}
+  {% if mode != MODE_OCEANTRACE %}
+    {% include "interface/_carte_fichier.html" with c=cartes.oceantrace facultatif=True %}
+  {% endif %}
+</div>
+{% endblock %}

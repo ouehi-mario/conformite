@@ -1,0 +1,25 @@
+{% extends "interface/base.html" %}
+{% block contenu %}
+<section class="carte">
+  <h2>Fichiers à charger</h2>
+  <p class="sous-titre">Chargez-les dans « Fichiers de la campagne » : ils resteront chargés pour toutes les pages.</p>
+  <div class="grille">
+    {% if montre %}<div><strong>Cette page vous montrera :</strong><ul>{% for m in montre %}<li>{{ m }}</li>{% endfor %}</ul></div>{% endif %}
+    <div><strong>À charger :</strong><ol>{% for m in manques %}<li>{{ m }}</li>{% endfor %}</ol>
+      <a class="bouton principal" href="{% url 'fichiers' %}">Charger les fichiers</a></div>
+  </div>
+  {% if exemple_livraison %}
+  <h3>Exemple de fichier de livraison attendu</h3>
+  <div class="defile"><table class="donnees">
+    <thead><tr><th>Export lot N°/Connaissement</th><th>Date of purchase from cooperative</th><th>Farmer_ID</th><th>Farm_ID</th><th class="num">Net Weight (KG)</th><th class="num">Nb Sacs</th><th>Exporter</th></tr></thead>
+    <tbody>
+      <tr><td>LOT-001</td><td>08/09/2026</td><td>COOP-0001</td><td>COOP-0001-P1</td><td class="num">640</td><td class="num">10</td><td>EXPORTATEUR A</td></tr>
+      <tr><td>LOT-001</td><td>08/09/2026</td><td>COOP-0002</td><td>COOP-0002-P1</td><td class="num">320</td><td class="num">5</td><td>EXPORTATEUR A</td></tr>
+      <tr><td>LOT-002</td><td>15/09/2026</td><td>COOP-0001</td><td>COOP-0001-P2</td><td class="num">512</td><td class="num">8</td><td>EXPORTATEUR B</td></tr>
+    </tbody></table></div>
+  <p class="discret">Format OCEAN (tableau « Tableau1 ») ou fiche livraison en français : Code Planteur, Code Plantation,
+    Poids Net (kg), N° du lot, Date de livraison. Toutes les feuilles du classeur sont lues ; l'en-tête peut être dans les
+    10 premières lignes. Données ci-dessus fictives.</p>
+  {% endif %}
+</section>
+{% endblock %}

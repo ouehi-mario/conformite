@@ -1,0 +1,41 @@
+{% extends "interface/base.html" %}
+{% load traca %}
+{% block contenu %}
+<p class="intro">Lignes des fichiers de livraison (tableau OCEAN) : filtres par lot, exportateur et période, contrôles ligne par
+  ligne et synthèses par lot, par jour ou par fichier.</p>
+{% include "interface/_source.html" %}
+{% include "interface/_metriques.html" %}
+{% include "interface/_alertes.html" %}
+<p><a href="{% url 'controle_registre' %}">→ Ouvrir le contrôle registre</a></p>
+
+<section class="carte">
+  <h2>Lignes de livraison</h2>
+  <p class="sous-titre">Une ligne par livraison · « Contrôle » : anomalies de la ligne</p>
+  <form method="get" class="filtres">
+    <input type="hidden" name="synthese" value="{{ synthese }}">
+    {% include "interface/_choix.html" with nom="lot" titre="Lot d'export" options=lots_tries choisis=lots vide="Tous les lots" %}
+    {% include "interface/_choix.html" with nom="exp" titre="Exportateur" options=exps_toutes choisis=exps vide="Tous" %}
+    <div><label for="d0">Achat du</label><input id="d0" type="date" name="d0" value="{{ d0 }}" min="{{ dmin }}" max="{{ dmax }}"></div>
+    <div><label for="d1">au</label><input id="d1" type="date" name="d1" value="{{ d1 }}" min="{{ dmin }}" max="{{ dmax }}"></div>
+    <div><label for="q">Rechercher (Farmer_ID ou Farm_ID)</label><input id="q" type="search" name="q" value="{{ q }}" placeholder="ex. SOCA-0929"></div>
+    <div><label>Contrôles</label><div class="puces">
+      {% for t in types_ctrl %}<label><input type="checkbox" name="ctrl" value="{{ t }}"{% if t|dans:ctrl %} checked{% endif %}><span>{{ t }}</span></label>{% endfor %}</div></div>
+    <button type="submit">Filtrer</button> <a href="?">Réinitialiser</a>
+  </form>
+  {% include "interface/_tableau.html" with t=table %}
+  <div class="actions"><span class="discret">{{ resume }}</span>
+    <a class="bouton" href="{% url_avec request telecharger=1 %}">⬇ Télécharger les lignes affichées (Excel)</a></div>
+</section>
+
+<section class="carte">
+  <h2>Synthèses</h2>
+  <p class="sous-titre">Lignes affichées ci-dessus, regroupées</p>
+  <nav class="onglets">
+    <a href="{% url_avec request synthese='lot' p_s=1 %}"{% if synthese == "lot" %} class="actif"{% endif %}>Par lot</a>
+    <a href="{% url_avec request synthese='jour' p_s=1 %}"{% if synthese == "jour" %} class="actif"{% endif %}>Par jour</a>
+    <a href="{% url_avec request synthese='fichier' p_s=1 %}"{% if synthese == "fichier" %} class="actif"{% endif %}>Par fichier</a>
+  </nav>
+  {% include "interface/_barres.html" with barres=graphe libelle_barres="Poids net livré (kg)" %}
+  {% include "interface/_tableau.html" with t=table_s %}
+</section>
+{% endblock %}
