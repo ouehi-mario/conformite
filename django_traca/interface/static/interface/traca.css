@@ -301,7 +301,26 @@ li { margin: .15rem 0; }
                     font-size: .85rem; padding: .4rem .9rem; border-radius: 999px; box-shadow: var(--ombre); }
 @keyframes chargement { to { left: 100%; } }
 
-/* jauge « % LIV » dans le tableau SUIVI TRACA : la couleur suit le niveau */
+/* tableau SUIVI TRACA : en-tête sur deux lignes, CODE PLANTEUR figé, blocs de chargement distincts */
+table.donnees.suivi thead { position: sticky; top: 0; z-index: 4; }
+table.donnees.suivi th { position: static; white-space: normal; vertical-align: bottom; min-width: 5.5rem; max-width: 12rem;
+                         line-height: 1.25; padding: .5rem .6rem; font-size: .82rem; }
+table.donnees.suivi thead tr:first-child th.groupe { text-align: center; white-space: nowrap; max-width: none;
+                                                     background: #DDEBDD; border-bottom: 1px solid #C2D6C2; }
+table.donnees.suivi td { padding: .36rem .6rem; vertical-align: middle; }
+table.donnees.suivi td.bloc-b, table.donnees.suivi th.bloc-b { background-color: #F4F7FA; }
+table.donnees.suivi thead th.bloc-b { background-color: #E6EDF3; }
+table.donnees.suivi .debut-bloc { border-left: 2px solid #C2D6C2; }
+table.donnees.suivi .fixe { position: sticky; left: 0; z-index: 2; background: #FFFFFF; font-weight: 600; color: var(--encre);
+                            box-shadow: inset -1px 0 0 var(--filet-fort); }
+table.donnees.suivi thead .fixe { z-index: 5; background: #EEF5EE; }
+table.donnees.suivi tbody tr:nth-child(even) td.fixe { background: var(--zebre); }
+table.donnees.suivi td.livraison { background: #F1F8EC; }
+table.donnees.suivi tbody tr:hover td { background-color: #E6F2E6; }
+table.donnees.suivi input[type=text] { min-height: 1.75rem; background: transparent; border-color: #E4DEC4; }
+table.donnees.suivi input[type=text]:hover { border-color: #CFC39A; }
+table.donnees.suivi input[type=text]:focus { background: #FFFFFF; border-color: var(--marque-2); }
+table.donnees.suivi input[type=text]:not([value=""]) { background: #FFFDF5; border-color: #D8CB98; font-weight: 600; }/* jauge « % LIV » dans le tableau SUIVI TRACA : la couleur suit le niveau */
 table.donnees td.cellule-jauge { min-width: 10.5rem; }
 .mini-jauge { display: inline-block; vertical-align: middle; width: 5.5rem; height: .6rem; border-radius: 999px;
               background: #E5E9E5; overflow: hidden; margin-right: .5rem; }

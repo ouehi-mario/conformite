@@ -28,6 +28,7 @@
 <div class="actions">
   <a class="bouton principal" href="{% url_avec request telecharger='excel' %}">⬇ Télécharger la feuille SUIVI TRACA (Excel, même mise en page)</a>
   <a class="bouton" href="{% url_avec request telecharger='pdf' %}" title="Producteurs en alerte, en dépassement et hors registre, avec leurs lots, dates, volumes et estimations.">⬇ Rapport de suivi (PDF)</a>
+  <a class="bouton" href="{% url_avec request telecharger='anomalies' %}" title="Une feuille par anomalie : hors registre, dépassement > 100 %, alerte ≥ 70 %, code plantation incohérent, livré sans estimation, code livraison à vérifier, aucune livraison.">⬇ Fichier des anomalies (Excel)</a>
 </div>
 
 <section class="carte">
@@ -50,10 +51,11 @@
   <form method="post">{% csrf_token %}
     <input type="hidden" name="action" value="saisies">
     <div class="defile" style="max-height: 640px">
-    <table class="donnees">
-      <thead><tr>{% for c in colonnes %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+    <table class="donnees suivi">
+      <thead><tr>{% for h in entete_haut %}<th scope="col"{% if h.colspan > 1 %} colspan="{{ h.colspan }}"{% endif %}{% if h.rowspan > 1 %} rowspan="{{ h.rowspan }}"{% endif %} class="{{ h.classe }}">{{ h.texte }}</th>{% endfor %}</tr>
+        {% if entete_bas %}<tr>{% for h in entete_bas %}<th scope="col" class="{{ h.classe }}">{{ h.texte }}</th>{% endfor %}</tr>{% endif %}</thead>
       <tbody>
-      {% for l in lignes %}<tr>{% for c in l.cellules %}{% if c.saisie %}<td><input type="text" name="{{ c.saisie }}" value="{{ c.valeur }}"{% if c.num %} class="sacs" inputmode="numeric"{% endif %} aria-label="{{ c.libelle }}"></td>{% elif c.jauge %}<td class="cellule-jauge {{ c.classe }}"><span class="mini-jauge" aria-hidden="true"><span class="mini-barre niveau-{{ c.jauge.niveau }}" style="width: {{ c.jauge.largeur }}%"></span></span><span class="mini-texte">{{ c.texte }}</span></td>{% else %}<td class="{% if c.num %}num {% endif %}{{ c.classe }}">{{ c.texte }}</td>{% endif %}{% endfor %}</tr>
+      {% for l in lignes %}<tr>{% for c in l.cellules %}{% if c.saisie %}<td class="{{ c.classe }}"><input type="text" name="{{ c.saisie }}" value="{{ c.valeur }}"{% if c.num %} class="sacs" inputmode="numeric"{% endif %} aria-label="{{ c.libelle }}"></td>{% elif c.jauge %}<td class="cellule-jauge {{ c.classe }}"><span class="mini-jauge" aria-hidden="true"><span class="mini-barre niveau-{{ c.jauge.niveau }}" style="width: {{ c.jauge.largeur }}%"></span></span><span class="mini-texte">{{ c.texte }}</span></td>{% else %}<td class="{% if c.num %}num {% endif %}{{ c.classe }}">{{ c.texte }}</td>{% endif %}{% endfor %}</tr>
       {% endfor %}
       </tbody>
     </table>

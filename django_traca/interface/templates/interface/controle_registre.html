@@ -7,12 +7,12 @@
 
 <form method="get" class="carte filtres">
   <div><label>Registre de contrôle</label><div class="puces">
-    <label><input type="radio" name="reference" value="OCEAN"{% if reference == "OCEAN" %} checked{% endif %}><span>Registre OCEAN</span></label>
-    <label><input type="radio" name="reference" value="RA"{% if reference == "RA" %} checked{% endif %}><span>Registre RA</span></label></div></div>
+    <label><input type="radio" name="reference" value="OCEAN" data-soumettre{% if reference == "OCEAN" %} checked{% endif %}><span>Registre OCEAN</span></label>
+    <label><input type="radio" name="reference" value="RA" data-soumettre{% if reference == "RA" %} checked{% endif %}><span>Registre RA</span></label></div></div>
   {% include "interface/_choix.html" with nom="lot" titre="Lots d'export contrôlés" options=lots_tries choisis=lots vide="Tous les lots" %}
   <button type="submit">Appliquer</button> <a href="?">Tous les lots</a>
 </form>
-{% if info_ra %}<p class="discret">{{ info_ra }}</p>{% endif %}
+{% if info_ra %}{% include "interface/_alertes.html" with alertes=info_ra %}{% endif %}
 
 {% include "interface/_metriques.html" %}
 {% include "interface/_alertes.html" %}

@@ -223,8 +223,8 @@ def controle_registre(request):
         liv = calculs.memo("rapproche_ra", cle, esp.empreinte("ra"), calcul=lambda: sources.rapprocher(reg, liv0))
         cle = cle + ("ra", esp.empreinte("ra"))
         nom_source = f"registre RA {esp.nom('ra')} + {src.livraisons_nom} de livraison"
-        info_ra = (f"Contrôle par rapport au registre RA « {esp.nom('ra')} » : {fmt(reg['code'].nunique())} membres. "
-                   "« Au registre » = membre du RA.")
+        info_ra = (f"Contrôle par rapport au **registre RA** « {esp.nom('ra')} » : {fmt(reg['code'].nunique())} "
+                   "membres. « Au registre » = membre du RA ; « Hors registre » = a livré sans être membre du RA.")
     lots_tries = liv.groupby("lot")["date"].min().sort_values().index.tolist()
     lots = [x for x in multi(request, "lot") if x in lots_tries]
     if lots:
@@ -328,8 +328,14 @@ def controle_registre(request):
         q2["producteur"] = v
         return "?" + q2.urlencode() + "#livraisons-producteur"
     vides = [c for c in (SUGG, "Raison de la suggestion") if not vue[c].ne("").any()]
+    source = resume_source(src)
+    if reference == "RA":  # « Données utilisées » : le registre de contrôle est le registre RA, pas le registre OCEAN
+        morceaux = source["texte"].split("  |  ")
+        morceaux[0] = f"Registre de contrôle : registre RA {esp.nom('ra')} · {fmt(nb_reg)} membres"
+        source = {**source, "texte": "  |  ".join(morceaux)}
     return render(request, "interface/controle_registre.html", {
-        "source": resume_source(src), "reference": reference, "info_ra": info_ra, "lots_tries": lots_tries,
+        "source": source, "reference": reference,
+        "info_ra": [message("info", info_ra, "Contrôle avec le registre RA")] if info_ra else [], "lots_tries": lots_tries,
         "lots": lots, "metriques": metriques, "alertes": alertes, "a_hors": len(hors) > 0,
         "nb_hors": fmt(len(hors)), "statut": statut, "sugg": sugg, "q": q,
         "statuts": ["Hors registre", "Au registre", "Tous"], "suggs": ["Toutes", "Avec suggestion", "Sans suggestion"],
@@ -351,6 +357,8 @@ def controle_registre(request):
 
 # ================================================================== SUIVI TRACA
 COL_RE = re.compile(r"^Ch\.(\d+) · (.+) · (NBRE SACS|N° BA)$")
+LOT_RE = re.compile(r"^Ch\.(\d+) · (.+) · (DATE|POIDS|NBRE SACS|N° BA)$")
+SOUS_LIBELLES = {"DATE": "Date", "POIDS": "Poids (kg)", "NBRE SACS": "Sacs", "N° BA": "N° BA"}
 TAILLE_PAGE_SUIVI = 50
 
 
@@ -476,6 +484,17 @@ def suivi_traca(request):
                                         sugg)
         return fichier(contenu, f"Rapport suivi traçabilité {pd.Timestamp.now():%Y-%m-%d}.pdf", PDF)
 
+    if quoi == "anomalies":
+        # toujours avec les producteurs livrés absents du registre (feuille « Hors registre »), quel que soit l'affichage
+        t_ano = table
+        if not ajouter:
+            r2 = calculs.memo("construire", src.cle, True,
+                              calcul=lambda: cas_traca.construire(src.reg, src.liv, lots_feuille, notes, True))
+            t_ano = stt.apply_saisies(r2["table"], r2["lots"], saisies).copy()
+            t_ano["CODE REGISTRE SUGGÉRÉ"] = [sugg.get(c, "") if v == stt.CTRL_ABSENT else ""
+                                              for c, v in zip(t_ano["_cle"], t_ano[CTRL])]
+        return fichier(cas_traca.anomalies_excel(t_ano, src.nom),
+                       f"Anomalies SUIVI TRACA {pd.Timestamp.now():%Y-%m-%d}.xlsx")
     nb_au = int((controle_reg["Au registre"] == AU_REGISTRE).sum())
     metriques = [
         metrique("Producteurs ayant livré", fmt(src.liv["farmer_id"].nunique()), f"{fmt(nb_au)} au registre", "gray"),
@@ -558,6 +577,27 @@ def suivi_traca(request):
     morceau = vue.iloc[page_t["debut"] - 1:page_t["fin"]] if len(vue) else vue
     formats = {"Sup. cacao (Ha)": 4, "Estimation (Kg)": 0, "Rendement (Kg/Ha)": 0, "LIV TOTAL 2025-2026 (Kg)": 0,
                "RESTE A LIVRER (Kg)": 0, "% LIV": "pct", "NBRE SACS TOTAL": 0}
+    # en-tête sur deux lignes : « Chargement N · lot » au-dessus de Date / Poids / Sacs / N° BA ;
+    # blocs de chargement alternés et séparés ; CODE PLANTEUR figé à gauche
+    avec_lots = any(LOT_RE.match(c) for c in colonnes)
+    classes_col, entete_haut, entete_bas = {}, [], []
+    for c in colonnes:
+        m = LOT_RE.match(c)
+        if m:
+            i, sous = int(m.group(1)), m.group(3)
+            bloc = "bloc-a" if i % 2 else "bloc-b"
+            classes_col[c] = bloc + (" debut-bloc" if sous == "DATE" else "")
+            if not entete_haut or entete_haut[-1].get("lot") != i:
+                entete_haut.append({"texte": f"Chargement {i} · {m.group(2)}", "colspan": 0, "rowspan": 1,
+                                    "classe": f"groupe {bloc} debut-bloc", "lot": i})
+            entete_haut[-1]["colspan"] += 1
+            entete_bas.append({"texte": SOUS_LIBELLES[sous],
+                               "classe": classes_col[c] + (" num" if sous in ("POIDS", "NBRE SACS") else "")})
+        else:
+            classes_col[c] = "fixe" if c == "CODE PLANTEUR" else ""
+            num = c in formats and formats[c] != "pct"
+            entete_haut.append({"texte": c, "colspan": 1, "rowspan": 2 if avec_lots else 1,
+                                "classe": (classes_col[c] + (" num" if num else "")).strip()})
     lignes = []
     for k, (_, row) in enumerate(morceau.iterrows()):
         cellules = []
@@ -567,13 +607,15 @@ def suivi_traca(request):
             if m:
                 i = int(m.group(1))
                 if m.group(3) == "NBRE SACS":
-                    cellules.append({"saisie": f"s_{k}_{i}", "valeur": _texte_sacs(v), "num": True,
+                    cellules.append({"saisie": f"s_{k}_{i}", "valeur": _texte_sacs(v), "num": True, "classe": classes_col[c],
                                      "libelle": f"{c} — {row['CODE PLANTEUR']}"})
                 else:
-                    cellules.append({"saisie": f"b_{k}_{i}", "valeur": "" if v is None or (not isinstance(v, str) and pd.isna(v))
+                    cellules.append({"saisie": f"b_{k}_{i}", "classe": classes_col[c], "valeur": "" if v is None or (not isinstance(v, str) and pd.isna(v))
                                      else str(v), "libelle": f"{c} — {row['CODE PLANTEUR']}"})
                 continue
             texte, num = _cellule(v, c, {**formats, **({c: 0} if c.endswith("· POIDS") else {})})
+            if c.endswith("· POIDS") and (pd.isna(v) or v == 0):
+                texte = ""  # rien livré dans ce chargement : case vide plutôt que « 0 » (affichage seulement)
             classe, jauge = "", None
             if c == "% LIV" and pd.notna(v):
                 # jauge : vert sous le seuil d'alerte, orange du seuil à 100 %, rouge au-delà ; gris si rien de livré
@@ -590,7 +632,7 @@ def suivi_traca(request):
                     texte, classe = "✓ OK", "statut-green"
             elif c in ("CODE PLANTATION (Livraison)", "CODE PLANTEUR LIVRAISON"):
                 classe = "ctrl-ko" if c == "CODE PLANTEUR LIVRAISON" and stt.est_signale(row[CTRL]) else "livraison"
-            cellules.append({"texte": texte, "num": num, "classe": classe, "jauge": jauge})
+            cellules.append({"texte": texte, "num": num, "classe": f"{classe} {classes_col[c]}".strip(), "jauge": jauge})
         lignes.append({"k": k, "cle": row["_cle"], "cellules": cellules})
 
     taux = float(tot["% LIV"] or 0)
@@ -612,5 +654,5 @@ def suivi_traca(request):
         "ordres": stt.ORDRES, "ordre": ordre,
         "lots_opts": [{"i": i, "libelle": f"Chargement {i} · {lot}", "coche": i in lots_vus}
                       for i, lot in enumerate(lots, start=1)],
-        "colonnes": colonnes, "lignes": lignes, "page": page_t, "nb_lignes": fmt(len(vue)),
+        "colonnes": colonnes, "entete_haut": entete_haut, "entete_bas": entete_bas, "lignes": lignes, "page": page_t, "nb_lignes": fmt(len(vue)),
         "nb_chargements": len(indices), "garde": garde, "seuil": pct(stt.SEUIL, 0)})

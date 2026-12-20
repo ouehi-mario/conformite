@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from traca.domaine import rapport_suivi
+from traca.domaine import anomalies_suivi, rapport_suivi
 from traca.domaine import suivi_traca as stt
 from traca.infrastructure import fichiers, saisies_json
+from traca.infrastructure.excel import exports
 from traca.infrastructure.excel import suivi_traca as excel_traca
 from traca.infrastructure.fichiers import FICHIER_SAISIES
 from traca.infrastructure.pdf import rapport_suivi as pdf_rapport
@@ -61,3 +62,16 @@ def rapport_pdf(table: pd.DataFrame, lots: list[str], reg: pd.DataFrame, liv: pd
     """Rapport PDF : producteurs en alerte (>= 70 %), en dépassement (> 100 %) et hors registre, lot par lot."""
     rap = rapport_suivi.construire(table, lots, reg, liv, titre, suggestions)
     return pdf_rapport.rendre(rap, sources, dt.datetime.now(), logo=LOGO)
+
+
+def anomalies_excel(table: pd.DataFrame, source: str = "") -> bytes:
+    """Classeur des anomalies du suivi : Résumé, puis Hors registre, Dépassement > 100 %, Alerte ≥ 70 %,
+    Code plantation incohérent, Livré sans estimation, Code livraison à vérifier, Aucune livraison."""
+    cats = anomalies_suivi.categories(table)
+    poids = "LIV TOTAL 2025-2026 (Kg)"
+    resume = [(c.feuille, len(c.lignes), float(c.lignes[poids].sum()) if poids in c.lignes else 0.0, c.explication)
+              for c in cats]
+    entete = ["Anomalies du SUIVI TRACA", f"Généré le {dt.datetime.now():%d/%m/%Y à %H:%M}"]
+    if source:
+        entete.append(f"Données : {source}")
+    return exports.exporter_anomalies(resume, [(c.feuille, c.explication, c.gravite, c.lignes) for c in cats], entete)
