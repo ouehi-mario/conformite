@@ -29,6 +29,11 @@ def construire(reg: pd.DataFrame, liv: pd.DataFrame, lots: tuple, notes: tuple, 
 verifier = calculs.controle_livreurs  # cache partagé avec l'accueil
 
 
+@st.cache_data(show_spinner="Lecture des saisies…", max_entries=5)
+def lire_saisies_feuille(data: bytes):
+    return cas_traca.saisies_de_feuille(data)
+
+
 def on_edit():
     """Reporte les cellules NBRE SACS / N° BA modifiées dans les saisies, puis enregistre."""
     edits = st.session_state.get(st.session_state.get("_traca_editor_cle", ""), {}).get("edited_rows", {})
@@ -338,6 +343,34 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
         placeholder="",  # cellule vide (au lieu de « None »)
         alt="Feuille SUIVI TRACA : suivi des livraisons par planteur et par chargement",
     )
+    if cas_traca.saisies_sur_disque():
+        garde = f"les saisies sont enregistrées automatiquement dans « {cas_traca.FICHIER_SAISIES.name} »."
+    else:
+        garde = ("les saisies sont gardées pendant votre session seulement : pour les conserver, téléchargez la "
+                 "feuille SUIVI TRACA (Excel), puis reprenez-la la fois suivante (« Reprendre les saisies »).")
     st.caption(f"{len(vue)} ligne(s) · {len(indices)} chargement(s) affiché(s) · "
-               "NBRE SACS et N° BA (colonnes ✎) sont modifiables ; les saisies sont enregistrées "
-               f"automatiquement dans « {cas_traca.FICHIER_SAISIES.name} ».")
+               f"NBRE SACS et N° BA (colonnes ✎) sont modifiables ; {garde}")
+
+    with st.expander("Reprendre les saisies d'une feuille SUIVI TRACA exportée", icon=":material/upload_file:"):
+        st.caption("Les NBRE SACS et N° BA de la feuille importée sont ajoutés au suivi ; pour un même planteur et "
+                   "un même chargement, ils remplacent la saisie en cours.")
+        feuille = st.file_uploader("Feuille SUIVI TRACA (.xlsx)", type=["xlsx", "xlsm"], key="traca_reprise")
+        if feuille is not None:
+            empreinte = (feuille.name, feuille.size)
+            if st.session_state.get("_traca_reprise_faite") != empreinte:
+                try:
+                    reprises = lire_saisies_feuille(feuille.getvalue())
+                except Exception as exc:  # noqa: BLE001 - fichier abîmé ou pas un classeur Excel
+                    reprises = None
+                    st.error(f"Lecture impossible : {exc}", icon=":material/error:")
+                if reprises is None:
+                    st.error("Ce classeur n'a pas de feuille « SUIVI TRACA ».", icon=":material/error:")
+                else:
+                    st.session_state["traca_saisies"].update(reprises)
+                    cas_traca.enregistrer_saisies(st.session_state["traca_saisies"])
+                    st.session_state["_traca_reprise_faite"] = empreinte
+                    st.session_state["_traca_reprise_n"] = len(reprises)
+                    st.rerun()
+            else:
+                st.success(f"{fmt(st.session_state.get('_traca_reprise_n', 0))} saisie(s) reprise(s) de "
+                           f"« {feuille.name} ».", icon=":material/check_circle:")

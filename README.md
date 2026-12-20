@@ -115,7 +115,7 @@ Sur le Cloud :
 
 - **Les fichiers ne s'importent que par le bouton « Importer ».** Les options « Ou choisir un fichier trouvé sur le poste » et « dossier des fichiers de livraison sur le poste » n'existent qu'en local : elles sont masquées automatiquement.
 - **Les fichiers importés restent dans la session du navigateur.** Ils sont lus par le serveur de l'application et ne sont envoyés à aucun autre service.
-- **Les saisies du SUIVI TRACA (sacs, N° BA) ne sont pas conservées après un redémarrage du serveur.** Elles sont écrites dans un fichier JSON du serveur : téléchargez la feuille SUIVI TRACA pour les garder.
+- **Les saisies du SUIVI TRACA (sacs, N° BA) restent dans la session de chaque utilisateur** : aucun fichier commun n'est lu ni écrit sur le serveur (partagé par tous et effacé à chaque redémarrage). Pour les conserver, téléchargez la feuille SUIVI TRACA (Excel), puis reprenez-la la fois suivante avec « Reprendre les saisies d'une feuille SUIVI TRACA exportée » (page SUIVI TRACA). En local, elles restent enregistrées dans `saisies_suivi_traca.json`.
 - **Le dépôt est public, l'application l'est aussi.** Restreignez l'accès dans les réglages de partage de l'application si les registres ne doivent pas être visibles par d'autres personnes.
 
 ## Architecture

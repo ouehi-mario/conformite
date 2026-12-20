@@ -174,5 +174,56 @@ class ExportSuiviTraca(unittest.TestCase):
         self.assertEqual(cas.lire_mise_en_page(None), ((), (), {}, stt.TITRE))
 
 
+
+class SaisiesSurLeServeur(unittest.TestCase):
+    """Sur Streamlit Cloud, aucune saisie n'est lue ni écrite dans un fichier commun à tous les utilisateurs."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        self._env = os.environ.get("TRACA_FICHIERS_POSTE")
+        self._fichier = cas.FICHIER_SAISIES
+        self._dossier = tempfile.TemporaryDirectory()
+        cas.FICHIER_SAISIES = Path(self._dossier.name) / "saisies.json"
+
+    def tearDown(self):
+        import os
+        cas.FICHIER_SAISIES = self._fichier
+        if self._env is None:
+            os.environ.pop("TRACA_FICHIERS_POSTE", None)
+        else:
+            os.environ["TRACA_FICHIERS_POSTE"] = self._env
+        self._dossier.cleanup()
+
+    def test_cloud_sans_fichier(self):
+        import os
+        os.environ["TRACA_FICHIERS_POSTE"] = "0"
+        self.assertFalse(cas.saisies_sur_disque())
+        cas.enregistrer_saisies({("A1", "1001"): {"sacs": 3, "ba": "BA-1"}})
+        self.assertFalse(cas.FICHIER_SAISIES.exists())
+        self.assertEqual(cas.charger_saisies(), {})
+
+    def test_poste_avec_fichier(self):
+        import os
+        os.environ["TRACA_FICHIERS_POSTE"] = "1"
+        self.assertTrue(cas.saisies_sur_disque())
+        cas.enregistrer_saisies({("A1", "1001"): {"sacs": 3, "ba": "BA-1"}})
+        self.assertTrue(cas.FICHIER_SAISIES.exists())
+        self.assertEqual(cas.charger_saisies()[("A1", "1001")]["ba"], "BA-1")
+
+    def test_reprise_d_une_feuille_exportee(self):
+        res = stt.build(REG, LIV)
+        table = stt.apply_saisies(res["table"], res["lots"], {("A2", "1001"): {"sacs": 4, "ba": "BA-9"}})
+        data = cas.exporter(table, res["lots"], res["ind"])
+        reprises = cas.saisies_de_feuille(data)
+        self.assertEqual(reprises[("A2", "1001")], {"sacs": 4, "ba": "BA-9"})
+        self.assertEqual(reprises[("A1", "1002")], {"sacs": 8, "ba": None})   # sacs repris des livraisons
+        wb = openpyxl.Workbook()
+        tampon = io.BytesIO()
+        wb.save(tampon)
+        self.assertIsNone(cas.saisies_de_feuille(tampon.getvalue()))         # pas de feuille SUIVI TRACA
+
+
 if __name__ == "__main__":
     unittest.main()
