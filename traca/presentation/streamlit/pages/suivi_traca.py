@@ -12,6 +12,7 @@ from traca.domaine.controle_registre import AU_REGISTRE, HORS_REGISTRE
 from traca.presentation.streamlit import calculs
 from traca.presentation.streamlit.format import fmt, pct
 from traca.presentation.streamlit import ui
+from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.source import Accueil, choisir_source
 COL_RE = re.compile(r"^Ch\.(\d+) · (.+) · (NBRE SACS|N° BA)$")
 
@@ -162,11 +163,11 @@ def jauge(taux: float) -> dict:
             "itemStyle": {"color": couleur},
             "pointer": {"show": False}, "axisTick": {"show": False},
             "splitLine": {"length": 6, "lineStyle": {"width": 1, "color": "#9A9EB5"}},
-            "axisLabel": {"distance": 18, "fontSize": 10, "color": "#9A9EB5", "formatter": "{value} %"},
-            "title": {"offsetCenter": [0, "38%"], "fontSize": 12, "color": "#5B6080"},
+            "axisLabel": {"distance": 18, "fontSize": 10, "color": hb.TEXTE_SECONDAIRE, "formatter": "{value} %"},
+            "title": {"offsetCenter": [0, "38%"], "fontSize": 12, "color": hb.TEXTE_SECONDAIRE},
             # valeur écrite à la française (« 71,4 % ») : texte fixe plutôt que le gabarit {value}
             "detail": {"offsetCenter": [0, "0%"], "fontSize": 26, "fontWeight": 600,
-                       "formatter": pct(taux), "color": "#1F2A44"},
+                       "formatter": pct(taux), "color": hb.ENCRE},
             "data": [{"value": valeur, "name": "% LIV"}],
         }]
     }
@@ -176,7 +177,8 @@ col_ind, col_jauge = st.columns([5, 2], vertical_alignment="center")
 with col_jauge, st.container(border=True):
     st.echarts_chart(jauge(tot["% LIV"]), height=190, key="traca_jauge_liv",
                      alt=f"Jauge du pourcentage livré : {pct(tot['% LIV'])} de l'estimation")
-    st.caption(f"Livré / estimation · :orange[alerte à partir de {pct(stt.SEUIL, 0)}] · :red[rouge au-delà de 100 %]")
+    st.caption(f"Livré / estimation · :green[✓ sous {pct(stt.SEUIL, 0)}] · "
+               f":orange[⚠ alerte à partir de {pct(stt.SEUIL, 0)}] · :red[✕ au-delà de 100 %]")
 with col_ind, st.container(horizontal=True):
     st.metric("Surface cacao (ha)", fmt(tot["Sup. cacao (Ha)"], 2), border=True)
     st.metric("Estimation (kg)", fmt(tot["Estimation (Kg)"]), border=True)
@@ -271,7 +273,7 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
         "LIV TOTAL 2025-2026 (Kg)": st.column_config.NumberColumn(format="%.0f"),
         "RESTE A LIVRER (Kg)": st.column_config.NumberColumn(format="%.0f"),
         "% LIV": st.column_config.ProgressColumn(
-            "% LIV", format="percent", min_value=0.0, max_value=1.0, color="green",
+            "% LIV", format="percent", min_value=0.0, max_value=1.0, color="blue",
             help=f"LIV TOTAL ÷ Estimation · alerte orange à partir de {pct(stt.SEUIL, 0)}, rouge au-delà de 100 % · la barre est pleine à "
                  "100 %, le pourcentage affiché peut dépasser 100 %."),
         "NBRE SACS TOTAL": st.column_config.NumberColumn(format="%d",
@@ -292,8 +294,8 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
         """Mises en forme conditionnelles de la feuille."""
         styles = pd.DataFrame("", index=df.index, columns=df.columns)
         # % LIV : orange à partir du seuil d'alerte (70 %), rouge au-delà de 100 %
-        styles.loc[df["% LIV"] >= stt.SEUIL, "% LIV"] = f"color: {ui.ORANGE}; font-weight: bold"
-        styles.loc[df["% LIV"] > 1, "% LIV"] = f"color: {ui.ROUGE}; font-weight: bold"
+        styles.loc[df["% LIV"] >= stt.SEUIL, "% LIV"] = f"color: {hb.A_VERIFIER.texte}; font-weight: bold"
+        styles.loc[df["% LIV"] > 1, "% LIV"] = f"color: {hb.ANOMALIE.texte}; font-weight: bold"
         alerte = df["OBSERVATION"].str.startswith("⚠️")
         styles.loc[alerte, "OBSERVATION"] = "background-color: #FFEB9C; color: #9C5700"
         for c in ("CODE PLANTATION (Livraison)", "CODE PLANTEUR LIVRAISON"):
@@ -303,7 +305,7 @@ with ui.carte("suivi", "Feuille SUIVI TRACA", "Une ligne par planteur · colonne
             mauvais = df[CTRL].str.startswith("🔴")
             styles.loc[mauvais, CTRL] = rouge
             styles.loc[mauvais, "CODE PLANTEUR LIVRAISON"] = rouge
-            styles.loc[df[CTRL].str.startswith("✅"), CTRL] = f"color: {ui.VERT}"
+            styles.loc[df[CTRL].str.startswith("✅"), CTRL] = f"color: {hb.CONFORME.texte}"
         return styles
 
 

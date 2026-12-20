@@ -8,7 +8,8 @@ Règles de présentation de l'application :
   - les filtres sont alignés sur une ligne, terminée par « Réinitialiser » (bouton_reinitialiser) ;
   - un seul bouton principal (rose) par page : le livrable ; les autres exports sont secondaires ;
   - unités en minuscules : kg, t, ha ;
-  - couleurs : rose pour les boutons et commandes ; vert, orange, rouge pour les statuts.
+  - couleurs (habillage.py) : rose pour les boutons uniquement ; ✓ vert = conforme, ⚠ orange = à vérifier,
+    ✕ rouge = anomalie, ℹ bleu = information ; une couleur de statut est toujours accompagnée de son icône.
 """
 
 from __future__ import annotations
@@ -21,14 +22,31 @@ import streamlit as st
 from traca.presentation.streamlit import habillage as hb
 from traca.presentation.streamlit.format import fmt
 
-# Couleurs de statut (identiques à greenColor / orangeColor / redColor de .streamlit/config.toml).
-# Le rose de la marque (primaryColor) est réservé aux boutons et aux commandes.
-VERT, ORANGE, ROUGE = "#2E7D32", "#E08A00", "#C62828"
+# Couleurs de statut : définies une seule fois dans habillage.py (reprises par .streamlit/config.toml).
+# Le rose de la marque est réservé aux boutons.
+VERT, ORANGE, ROUGE = hb.CONFORME.couleur, hb.A_VERIFIER.couleur, hb.ANOMALIE.couleur
+
+# Seuils du taux de conformité (réglables ici) : vert à partir de SEUIL_CONFORME, orange à partir de
+# SEUIL_A_VERIFIER, rouge en dessous.
+SEUIL_CONFORME = 0.99
+SEUIL_A_VERIFIER = 0.95
 
 
-def couleur_taux(taux_min: float) -> str:
-    """Statut d'un taux de conformité : vert à 100 %, orange à partir de 99 %, rouge en dessous."""
-    return "green" if taux_min >= 1 else ("orange" if taux_min >= 0.99 else "red")
+def statut_taux(taux: float, conforme: float = SEUIL_CONFORME, a_verifier: float = SEUIL_A_VERIFIER) -> hb.Statut:
+    """Statut d'un taux de conformité : conforme (vert), à vérifier (orange) ou anomalie (rouge)."""
+    return hb.CONFORME if taux >= conforme else (hb.A_VERIFIER if taux >= a_verifier else hb.ANOMALIE)
+
+
+def couleur_taux(taux: float) -> str:
+    """Nom Streamlit de la couleur du statut d'un taux (delta_color, badge…)."""
+    return statut_taux(taux).nom
+
+
+def etiquette(couleur: str, texte: str) -> str:
+    """Texte d'un statut précédé de son icône (✓ vert, ⚠ orange, ✕ rouge, ℹ bleu) : la couleur n'est
+    jamais le seul repère."""
+    icone = hb.STATUTS[couleur].icone if couleur in hb.STATUTS else ""
+    return f"{icone} {texte}" if icone else texte
 
 
 def intro(texte: str) -> None:
@@ -38,9 +56,10 @@ def intro(texte: str) -> None:
 
 def indicateur_alerte(libelle: str, n: int, *, valeur: str | None = None, ok: str = "aucun",
                       ko: str = "à vérifier", grave: bool = False, help: str | None = None) -> None:
-    """Indicateur d'anomalie : vert si n = 0, orange (rouge si grave) sinon."""
+    """Indicateur d'anomalie : ✓ vert si n = 0, ⚠ orange (✕ rouge si grave) sinon."""
+    couleur = ("red" if grave else "orange") if n else "green"
     st.metric(libelle, valeur if valeur is not None else fmt(n), border=True,
-              delta=ko if n else ok, delta_color=("red" if grave else "orange") if n else "green",
+              delta=etiquette(couleur, ko if n else ok), delta_color=couleur,
               delta_arrow="off", help=help)
 
 

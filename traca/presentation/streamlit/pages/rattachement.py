@@ -12,6 +12,7 @@ from traca.application.conformite import FICHIERS_DU_POSTE
 from traca.domaine.rattachement import TOLERANCE_GPS, TOLERANCE_HA
 from traca.infrastructure.excel.conformite import exporter_tableaux
 from traca.presentation.streamlit import habillage as hb
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier, pour_affichage
 from traca.presentation.streamlit.format import fmt
 
@@ -90,12 +91,12 @@ auto, verif = t[t["Décision"] == cas.RATTACHER], t[t["Décision"] == cas.A_VERI
 with st.container(horizontal=True):
     st.metric("Parcelles dans « Per farm »", fmt(an.nb_parcelles), border=True)
     st.metric("Mal rattachées", fmt(len(t)), border=True,
-              delta="aucune" if t.empty else "code plantation ≠ Farmer Code",
+              delta=ui.etiquette("green", "aucune") if t.empty else ui.etiquette("orange", "code plantation ≠ Farmer Code"),
               delta_color="green" if t.empty else "orange", delta_arrow="off")
     st.metric("À rattacher", fmt(len(auto)), border=True, help="Superficie et GPS du RA concordent avec le planteur "
                                                                 "du code plantation, pas avec le planteur actuel.")
     st.metric("À vérifier", fmt(len(verif)), border=True,
-              delta="aucune" if verif.empty else "contrôle terrain",
+              delta=ui.etiquette("green", "aucune") if verif.empty else ui.etiquette("orange", "contrôle terrain"),
               delta_color="green" if verif.empty else "orange", delta_arrow="off")
 
 if t.empty:

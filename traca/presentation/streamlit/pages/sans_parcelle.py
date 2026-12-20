@@ -10,6 +10,7 @@ import streamlit as st
 from traca.application import sans_parcelle as cas
 from traca.application.conformite import FICHIERS_DU_POSTE
 from traca.presentation.streamlit import habillage as hb
+from traca.presentation.streamlit import ui
 from traca.presentation.streamlit.feuilles import XLSX, choisir_fichier, entetes_courts, pour_affichage
 from traca.presentation.streamlit.format import fmt
 
@@ -64,8 +65,8 @@ n_verif_pa = int((orph["Motif"] == cas.A_VERIFIER_PARCELLE).sum())
 
 def _delta(n: int, n_verif: int, vide: str) -> str:
     if not n:
-        return vide
-    return f"{fmt(n - n_verif)} à retirer" + (f" · {fmt(n_verif)} à vérifier" if n_verif else "")
+        return ui.etiquette("green", vide)
+    return ui.etiquette("orange", f"{fmt(n - n_verif)} à retirer" + (f" · {fmt(n_verif)} à vérifier" if n_verif else ""))
 
 
 with st.container(horizontal=True):

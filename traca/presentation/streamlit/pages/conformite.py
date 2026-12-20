@@ -83,14 +83,14 @@ presence = [v for v in res.verifications if not v.nombres]
 unites = next((v for v in res.verifications if v.nombres), None)
 
 # ------------------------------------------------------------------ indicateurs
-# Couleur selon le statut : vert si rien d'absent, orange sous 1 % d'absents, rouge au-delà.
+# Couleur selon la part de codes trouvés (seuils dans ui.py) : ✓ vert, ⚠ orange, ✕ rouge.
 with st.container(horizontal=True):
     for v in presence:
         s = res.comparaisons[v.nom].synthese
         absents = s["Absents du référentiel"]
         couleur = ui.couleur_taux(1 - absents / max(s["Codes OCEAN distincts"], 1))
         st.metric(v.libelle, pct(s['Taux de conformité']), border=True,
-                  delta="aucun absent" if not absents else f"{fmt(absents)} absent(s)",
+                  delta=ui.etiquette(couleur, "aucun absent" if not absents else f"{fmt(absents)} absent(s)"),
                   delta_color=couleur, delta_arrow="off",
                   help=f"Taux de conformité : {fmt(s['Trouvés'])} code(s) OCEAN trouvé(s) sur "
                        f"{fmt(s['Codes OCEAN distincts'])}, dont {fmt(s['Trouvés à un format près'])} à un format "
@@ -98,7 +98,8 @@ with st.container(horizontal=True):
     if res.ecarts_unites is not None:
         n_ecarts = len(res.ecarts_unites)
         st.metric("RA · écarts du nombre d'unités", f"{fmt(n_ecarts)} planteur(s)", border=True,
-                  delta="aucun écart" if not n_ecarts else "nombre de plantations différent",
+                  delta=ui.etiquette("green", "aucun écart") if not n_ecarts
+                  else ui.etiquette("orange", "nombre de plantations différent"),
                   delta_color="green" if not n_ecarts else "orange", delta_arrow="off",
                   help="Planteurs dont le nombre de plantations OCEAN diffère du nombre d'unités du RA "
                        "(ce n'est pas un taux).")
@@ -132,16 +133,23 @@ if not res.synthese.empty:
     with st.container(key="carte-conf-synthese"):
         hb.entete_carte("Synthèse", "Une ligne par vérification · taux = codes trouvés (exactement ou à un format "
                                     "près, ceux-ci à vérifier) ÷ codes OCEAN distincts")
-        PRINCIPALES = ["Taux de conformité", "Codes OCEAN distincts", "Trouvés", "Absents du référentiel",
+        PRINCIPALES = ["Statut", "Taux de conformité", "Codes OCEAN distincts", "Trouvés", "Absents du référentiel",
                        "Trouvés à un format près", "Seulement dans le référentiel"]
         toutes = st.toggle("Toutes les colonnes", key="conf_synthese_toutes",
                            help="Doublons, valeurs suspectes, lignes lues… (aussi dans le rapport Excel).")
+        # Statut ligne par ligne (une barre de progression n'a qu'une couleur pour toute la colonne : elle reste
+        # bleue, couleur de l'information ; le statut coloré, avec son icône, est dans la colonne « Statut »).
+        vue = res.synthese.set_index("Vérification")
+        statuts = [ui.statut_taux(t) for t in vue["Taux de conformité"]]
+        vue.insert(0, "Statut", [f"{s.icone} {s.libelle}" for s in statuts])
         st.dataframe(
-            res.synthese.set_index("Vérification"), alt="Synthèse des vérifications de conformité",
-            column_order=None if toutes else [c for c in PRINCIPALES if c in res.synthese.columns],
+            vue.style.apply(lambda _: [f"color: {s.texte}; font-weight: 600" for s in statuts], subset=["Statut"]),
+            alt="Synthèse des vérifications de conformité",
+            column_order=None if toutes else [c for c in PRINCIPALES if c in vue.columns],
             column_config={"Taux de conformité": st.column_config.ProgressColumn(
-                "Taux de conformité", format="percent", min_value=0.0, max_value=1.0,
-                color=ui.couleur_taux(res.synthese["Taux de conformité"].min()))})
+                "Taux de conformité", format="percent", min_value=0.0, max_value=1.0, color="blue",
+                help=f"✓ conforme à partir de {pct(ui.SEUIL_CONFORME, 0)} · ⚠ à vérifier à partir de "
+                     f"{pct(ui.SEUIL_A_VERIFIER, 0)} · ✕ anomalie en dessous")})
 
 # ------------------------------------------------------------------ détail
 with st.container(key="carte-conf-detail"):

@@ -86,7 +86,8 @@ with ui.carte("accueil-synthese", "Synthèse", "Calculée à partir des fichiers
             if conf and conf.total:
                 taux = conf.conformes / conf.total
                 st.metric("Planteurs conformes", f"{fmt(conf.conformes)} / {fmt(conf.total)}",
-                          delta=pct(taux), delta_color=ui.couleur_taux(taux), delta_arrow="off",
+                          delta=ui.etiquette(ui.couleur_taux(taux), pct(taux)), delta_color=ui.couleur_taux(taux),
+                          delta_arrow="off",
                           help="Planteurs OCEAN trouvés dans tous les référentiels contrôlés (exactement ou à un "
                                "format près).")
                 st.caption(" · ".join(f"{s} : {fmt(n)} / {fmt(t)}" for s, (n, t) in conf.par_referentiel.items()))
@@ -97,7 +98,8 @@ with ui.carte("accueil-synthese", "Synthèse", "Calculée à partir des fichiers
         with k2, st.container(border=True, height="stretch"):
             if conf:
                 n = conf.a_verifier
-                st.metric("À vérifier", fmt(n), delta="codes trouvés à un format près" if n else "aucun",
+                st.metric("À vérifier", fmt(n), delta=ui.etiquette("orange", "codes trouvés à un format près") if n
+                          else ui.etiquette("green", "aucun"),
                           delta_color="orange" if n else "green", delta_arrow="off",
                           help="Codes planteurs et plantations retrouvés seulement à un format près (tiret, zéro, "
                                "« P1 » / « P ») : gardés, mais à vérifier.")
@@ -114,7 +116,8 @@ with ui.carte("accueil-synthese", "Synthèse", "Calculée à partir des fichiers
                 hors = controle[controle["Au registre"] == HORS_REGISTRE]
                 poids = hors["Poids livré (kg)"].sum() if "Poids livré (kg)" in hors else 0
                 st.metric("Livreurs hors registre", fmt(len(hors)),
-                          delta=f"{fmt(poids)} kg livrés" if len(hors) else "aucun",
+                          delta=ui.etiquette("red", f"{fmt(poids)} kg livrés") if len(hors)
+                          else ui.etiquette("green", "aucun"),
                           delta_color="red" if len(hors) else "green", delta_arrow="off",
                           help="Producteurs ayant livré sans être dans le registre, et poids qu'ils ont livré.")
             else:
@@ -125,10 +128,11 @@ with ui.carte("accueil-synthese", "Synthèse", "Calculée à partir des fichiers
             if avec_registre:
                 lv = calculs.livre_vs_estimation(donnees.reg, donnees.liv)
                 n = lv["alerte"]
+                couleur = ("red" if lv["depasse"] else "orange") if n else "green"
                 st.metric("Livré vs estimation", pct(lv["taux"]),
-                          delta=f"{fmt(n)} planteur(s) ≥ {pct(stt.SEUIL, 0)}" if n
-                          else f"aucun planteur ≥ {pct(stt.SEUIL, 0)}",
-                          delta_color=("red" if lv["depasse"] else "orange") if n else "green", delta_arrow="off",
+                          delta=ui.etiquette(couleur, f"{fmt(n)} planteur(s) ≥ {pct(stt.SEUIL, 0)}" if n
+                                             else f"aucun planteur ≥ {pct(stt.SEUIL, 0)}"),
+                          delta_color=couleur, delta_arrow="off",
                           help=f"{fmt(lv['livre'])} kg livrés pour {fmt(lv['estimation'])} kg estimés. "
                                f"{fmt(lv['depasse'])} planteur(s) au-delà de 100 %.")
             else:
@@ -165,8 +169,8 @@ with ui.carte("accueil-parcours", "Par où commencer", "Dans l'ordre du traiteme
 # ------------------------------------------------------------------ repères
 with ui.carte("accueil-reperes", "Repères", "Ce qu'il faut savoir avant de commencer"):
     st.markdown(
-        "- **Couleurs** : :green-badge[conforme] :orange-badge[à vérifier] :red-badge[anomalie]. "
-        "Le rose est réservé aux boutons.\n"
+        "- **Couleurs** : :green-badge[✓ conforme] :orange-badge[⚠ à vérifier] :red-badge[✕ anomalie] "
+        ":blue-badge[ℹ information]. Le rose est réservé aux boutons.\n"
         "- **Un seul bouton principal par page** : c'est le fichier à remettre (fichier propre, registre "
         "complété, feuille SUIVI TRACA…).\n"
         "- **Codes** : comparés sans tenir compte des espaces ni des majuscules. Un code retrouvé seulement à un "

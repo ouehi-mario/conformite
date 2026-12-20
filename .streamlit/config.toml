@@ -8,31 +8,41 @@ toolbarMode = "viewer"
 enableStaticServing = true
 
 [theme]
-# Thème clair inspiré du modèle de tableau de bord : fond gris très clair, cartes blanches,
-# accent rose, dégradés rose / violet / bleu / orange.
+# Couleurs définies une seule fois dans traca/presentation/streamlit/habillage.py : les valeurs ci-dessous les
+# reprennent (TOML ne peut pas importer Python) ; tests/test_couleurs.py vérifie qu'elles sont identiques.
+# Thème clair : fond gris très clair, cartes blanches.
 base = "light"
-primaryColor = "#EC4899"
+# primaryColor = ENCRE (marine) : onglets, pastilles, cases et bascules ne sont plus roses. Le rose (ACTION,
+# dégradé rose -> violet) est posé par habillage.CSS sur les boutons principaux uniquement.
+primaryColor = "#1F2A44"
 backgroundColor = "#F7F8FA"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#3A3F63"
 borderColor = "#E5E7EB"
-linkColor = "#A855F7"
+linkColor = "#0D47A1"
 font = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
 baseFontSize = 14
 baseRadius = "8px"
 showWidgetBorder = true
 showSidebarBorder = true
-# Rose (primaryColor, dégradé #EC4899 -> #A855F7 dans habillage.CSS) : réservé aux boutons et aux commandes. Statuts : vert = conforme, orange = à vérifier,
-# rouge = anomalie grave. Ces couleurs servent aux alertes, aux indicateurs, aux barres et à la jauge
-# (mêmes valeurs dans traca/presentation/streamlit/ui.py : VERT, ORANGE, ROUGE).
+# Statuts (habillage.CONFORME, A_VERIFIER, ANOMALIE, INFORMATION) : vert = conforme, orange = à vérifier,
+# rouge = anomalie, bleu = information. *Color : barres, pastilles ; *TextColor : la même teinte foncée pour
+# écrire en couleur (contraste WCAG AA ≥ 4,5:1).
 greenColor = "#2E7D32"
+greenTextColor = "#1B5E20"
 orangeColor = "#E08A00"
+orangeTextColor = "#8A4B00"
 redColor = "#C62828"
-yellowColor = "#E08A00"   # avertissements (st.warning) : proche de l orange « à vérifier »
-blueColor = "#45B8EE"
+redTextColor = "#B71C1C"
+yellowColor = "#E08A00"   # avertissements (st.warning) : même teinte que l'orange « à vérifier »
+yellowTextColor = "#8A4B00"
+blueColor = "#1565C0"
+blueTextColor = "#0D47A1"
 violetColor = "#A855F7"
 grayColor = "#8A8FA8"
-chartCategoricalColors = ["#EC4899", "#A855F7", "#FDA43A", "#45B8EE", "#3DD06C", "#F7704F", "#2F3A4D"]
+grayTextColor = "#4B5563"  # habillage.TEXTE_SECONDAIRE
+# Graphiques : sans rose (réservé aux boutons) ni vert / orange / rouge (réservés aux statuts).
+chartCategoricalColors = ["#1565C0", "#7E57C2", "#00897B", "#5C6BC0", "#8D6E63", "#546E7A", "#2F3A4D"]
 dataframeHeaderBackgroundColor = "#1F2A44"
 dataframeHeaderTextColor = "#FFFFFF"
 

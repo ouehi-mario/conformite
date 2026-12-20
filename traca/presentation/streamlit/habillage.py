@@ -10,14 +10,44 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+from dataclasses import dataclass
 from typing import Iterable
 
 import streamlit as st
 
-ROSE, VIOLET, BLEU, ORANGE, VERT, MARINE = "#EC4B85", "#8E5BD8", "#45B8EE", "#FDA43A", "#3DD06C", "#2F3A4D"
+# ------------------------------------------------------------------ couleurs de l'application (un seul endroit)
+# .streamlit/config.toml ne peut pas importer ce fichier : sa section [theme] reprend ces valeurs, et
+# tests/test_couleurs.py vérifie qu'elles sont identiques et que les textes atteignent le contraste WCAG AA.
+ACTION, ACTION_FIN = "#EC4899", "#A855F7"   # rose (dégradé) : boutons uniquement
+ENCRE = "#1F2A44"            # titres, en-têtes de tableau, onglet et pastille sélectionnés (primaryColor)
+TEXTE = "#3A3F63"            # texte courant
+TEXTE_SECONDAIRE = "#4B5563"  # descriptions, légendes, dates : 7,1:1 sur le fond de page (AA : 4,5:1)
+FOND = "#F7F8FA"
 
-CSS = """
+
+@dataclass(frozen=True)
+class Statut:
+    couleur: str   # barres, pastilles, graphiques
+    texte: str     # même teinte, foncée pour écrire en couleur (contraste WCAG AA)
+    icone: str     # la couleur n'est jamais seule : icône et libellé l'accompagnent
+    libelle: str
+    nom: str       # nom de la couleur pour Streamlit (delta_color, st.badge, :green[…])
+
+
+CONFORME = Statut("#2E7D32", "#1B5E20", "✓", "Conforme", "green")
+A_VERIFIER = Statut("#E08A00", "#8A4B00", "⚠", "À vérifier", "orange")
+ANOMALIE = Statut("#C62828", "#B71C1C", "✕", "Anomalie", "red")
+INFORMATION = Statut("#1565C0", "#0D47A1", "ℹ", "Information", "blue")
+NEUTRE = Statut("#8A8FA8", TEXTE_SECONDAIRE, "", "", "gray")
+STATUTS = {s.nom: s for s in (CONFORME, A_VERIFIER, ANOMALIE, INFORMATION, NEUTRE)}
+
+CSS = f"""
 <style>
+:root {{
+    --lec-action: {ACTION}; --lec-action-fin: {ACTION_FIN};
+    --lec-encre: {ENCRE}; --lec-texte: {TEXTE}; --lec-texte-secondaire: {TEXTE_SECONDAIRE};
+}}
+""" + """
 /* ---------- cartes blanches (conteneurs st.container(key="carte-…")) ---------- */
 [class*="st-key-carte"] {
     background: #FFFFFF;
@@ -26,25 +56,26 @@ CSS = """
     box-shadow: 0 1px 4px rgba(31, 42, 68, 0.04);
     padding: 20px;
 }
-.lec-titre-carte { font-weight: 600; font-size: 0.95rem; color: #1F2A44; margin: 0; }
-.lec-sous-titre { font-size: 0.8rem; color: #6B7280; margin: 0.1rem 0 0 0; }
+.lec-titre-carte { font-weight: 600; font-size: 0.95rem; color: var(--lec-encre); margin: 0; }
+.lec-sous-titre { font-size: 0.8rem; color: var(--lec-texte-secondaire); margin: 0.1rem 0 0 0; }
 
 /* ---------- charte : titres, boutons, barre latérale ---------- */
-h1 { color: #1F2A44 !important; font-weight: 700 !important; }
-/* Le rose (dégradé rose -> violet) est réservé aux boutons principaux. */
+h1 { color: var(--lec-encre) !important; font-weight: 700 !important; }
+/* Le rose (dégradé rose -> violet) est réservé aux boutons principaux. Ailleurs (onglets, pastilles, cases,
+   bascules), primaryColor est l'encre marine : voir .streamlit/config.toml. */
 [data-testid="stBaseButton-primary"],
 [data-testid="stBaseButton-primaryFormSubmit"] {
-    background: linear-gradient(90deg, #EC4899 0%, #A855F7 100%) !important;
+    background: linear-gradient(90deg, var(--lec-action) 0%, var(--lec-action-fin) 100%) !important;
     border: none !important;
 }
 [data-testid="stBaseButton-primary"]:hover,
 [data-testid="stBaseButton-primaryFormSubmit"]:hover { filter: brightness(1.06); }
 /* Élément actif du menu : fond gris-bleu clair (secondaryBackgroundColor de [theme.sidebar]) arrondi. */
 [data-testid="stSidebarNavLink"] { border-radius: 8px; }
-/* Libellés secondaires en 12-13 px gris. */
-[data-testid="stCaptionContainer"] { font-size: 0.8rem; color: #6B7280; }
-.lec-date { font-size: 0.8rem; color: #6B7280; margin: 0 0 -0.4rem 0; text-transform: none; }
-.lec-campagne { font-size: 0.75rem; color: #6B7280; padding: 0 0.5rem; }
+/* Libellés secondaires en 12-13 px gris foncé (contraste WCAG AA). */
+[data-testid="stCaptionContainer"] { font-size: 0.8rem; color: var(--lec-texte-secondaire); }
+.lec-date { font-size: 0.8rem; color: var(--lec-texte-secondaire); margin: 0 0 -0.4rem 0; text-transform: none; }
+.lec-campagne { font-size: 0.75rem; color: var(--lec-texte-secondaire); padding: 0 0.5rem; }
 
 /* ---------- accueil : cartes en grille (4, puis 2, puis 1 colonne selon la largeur) ---------- */
 [class*="st-key-grille"] [data-testid="stHorizontalBlock"] { flex-wrap: wrap; gap: 1rem; }
@@ -91,27 +122,27 @@ h1 { color: #1F2A44 !important; font-weight: 700 !important; }
 .lec-mini + .lec-mini { border-left: 1px solid #EEF0F6; }
 .lec-rond { flex: none; width: 2rem; height: 2rem; border-radius: 50%; display: flex;
             align-items: center; justify-content: center; }
-.lec-mini .lec-libelle { font-size: 0.7rem; color: #9A9EB5; }
-.lec-mini .lec-valeur  { font-size: 0.9rem; font-weight: 600; color: #3A3F63; }
+.lec-mini .lec-libelle { font-size: 0.7rem; color: var(--lec-texte-secondaire); }
+.lec-mini .lec-valeur  { font-size: 0.9rem; font-weight: 600; color: var(--lec-texte); }
 
 /* ---------- pourcentages sous l'anneau ---------- */
 .lec-pourcents { display: flex; justify-content: space-around; text-align: left; }
-.lec-pourcents .lec-valeur { font-size: 1.45rem; font-weight: 600; color: #3A3F63; }
+.lec-pourcents .lec-valeur { font-size: 1.45rem; font-weight: 600; color: var(--lec-texte); }
 .lec-pourcents .lec-valeur sup { font-size: 0.7rem; }
-.lec-pourcents .lec-libelle { font-size: 0.72rem; color: #9A9EB5; }
+.lec-pourcents .lec-libelle { font-size: 0.72rem; color: var(--lec-texte-secondaire); }
 .lec-point { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; margin-right: 0.3rem; }
 
 /* ---------- frise des activités ---------- */
 .lec-frise { position: relative; margin-top: 0.6rem; }
 .lec-evt { display: grid; grid-template-columns: 5.2rem 2.2rem 1fr; align-items: start; min-height: 3.6rem; }
-.lec-evt .lec-quand { font-size: 0.7rem; color: #9A9EB5; padding-top: 0.45rem; }
+.lec-evt .lec-quand { font-size: 0.7rem; color: var(--lec-texte-secondaire); padding-top: 0.45rem; }
 .lec-evt .lec-axe { position: relative; display: flex; justify-content: center; height: 100%; }
 .lec-evt .lec-axe::before { content: ""; position: absolute; top: 0; bottom: -0.2rem; width: 1px; background: #E6E8F0; }
 .lec-evt:last-child .lec-axe::before { bottom: 50%; }
 .lec-evt .lec-rond { position: relative; width: 1.6rem; height: 1.6rem; }
-.lec-evt .lec-quoi { font-size: 0.85rem; font-weight: 500; color: #3A3F63; padding-top: 0.3rem; }
-.lec-evt .lec-qui  { font-size: 0.72rem; color: #9A9EB5; }
-.lec-evt .lec-qui b { color: #3A3F63; font-weight: 600; }
+.lec-evt .lec-quoi { font-size: 0.85rem; font-weight: 500; color: var(--lec-texte); padding-top: 0.3rem; }
+.lec-evt .lec-qui  { font-size: 0.72rem; color: var(--lec-texte-secondaire); }
+.lec-evt .lec-qui b { color: var(--lec-texte); font-weight: 600; }
 </style>
 """
 
