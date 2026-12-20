@@ -143,6 +143,38 @@ class Pdf(unittest.TestCase):
         sans = pdf.rendre(r, [], dt.datetime(2026, 12, 18), compresser=False, logo=LOGO.with_name("absent.png"))
         self.assertNotIn(b"/Subtype /Image", sans)   # fichier absent : rapport sans logo, sans erreur
 
+    @staticmethod
+    def _pages(data: bytes) -> int:
+        import re
+        return max(int(n) for n in re.findall(rb"/Count (\d+)", data))
+
+    def test_cinq_pages_au_plus(self):
+        # 300 producteurs en dépassement, 300 en alerte, 200 hors registre, livrés sur 40 lots
+        reg = registre(*[(f"D{i:03d}", f"NOM D{i}", 1.0, 1000) for i in range(300)],
+                       *[(f"A{i:03d}", f"NOM A{i}", 1.0, 1000) for i in range(300)])
+        lignes = []
+        for i in range(300):
+            for k in range(3):
+                lot = f"SC081908-2026-2-{(i + k) % 40:02d}"
+                lignes.append((f"D{i:03d}", f"D{i:03d}-P1", 400, lot, f"2026-11-{1 + (i + k) % 28:02d}", 6))
+                lignes.append((f"A{i:03d}", f"A{i:03d}-P1", 250 + i % 10, lot, f"2026-11-{1 + (i + k) % 28:02d}", 4))
+        lignes += [(f"H{i:03d}", f"H{i:03d}-P1", 100 + i, f"SC081908-2026-2-{i % 40:02d}", "2026-11-15", 2)
+                   for i in range(200)]
+        liv = livraisons(*lignes)
+        r = rapport(reg=reg, liv=liv)
+        self.assertEqual((r.synthese["depassement_producteurs"], r.synthese["alerte_producteurs"],
+                          r.synthese["hors_producteurs"]), (300, 300, 200))
+        data = pdf.rendre(r, [("Registre", "registre.xlsx")], dt.datetime(2026, 12, 20), compresser=False)
+        self.assertLessEqual(self._pages(data), 5)
+        self.assertIn(b"autres producteurs", data)
+        self.assertIn(b"H199", data)                      # le plus gros volume hors registre est gardé
+        self.assertNotIn(b"(H000)", data)
+
+    def test_petit_rapport(self):
+        data = pdf.rendre(rapport(), [], dt.datetime(2026, 12, 20), compresser=False)
+        self.assertLessEqual(self._pages(data), 3)
+        self.assertNotIn(b"autres producteurs", data)     # rien n'est coupé
+
     def test_pdf_vide_et_caracteres(self):
         r = rapport(reg=registre(), liv=livraisons())
         r.titre = "Coop <A&B> ≥ 70 % → test"
