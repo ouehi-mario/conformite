@@ -11,8 +11,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from traca.domaine.completion import (SRC_FT, SRC_OCEAN, SRC_RA, Referentiels, colonne_vide, colonnes_manquantes,
-                                      completer_plantations, completer_planteurs)
+from traca.domaine.completion import (SRC_CALCUL, SRC_FT, SRC_OCEAN, SRC_RA, Colonne, Referentiels, colonne_vide,
+                                      colonnes_manquantes, completer_plantations, completer_planteurs,
+                                      estimation_aire_rendement)
 from traca.domaine.conformite import cle_exacte
 from traca.domaine.entetes import canon, norm, synonymes
 from traca.infrastructure import fichiers
@@ -170,6 +171,29 @@ def _plantations(feuilles: dict) -> tuple[pd.DataFrame, str | None, str | None]:
     return pl, _colonne(pl, "Code Producteur"), _colonne(pl, "Code Plantation")
 
 
+# Superficie utilisée pour l'estimation (estimation = superficie × rendement moyen, règle validée le 22/12/2026)
+_SUPERFICIES = {ONGLET_PLANTATIONS: "Aire (Ha)", ONGLET_PLANTEURS: "Total area (ha)"}
+
+
+def _estimation(onglet: str, colonne: str, tableau: pd.DataFrame, col: Colonne) -> Colonne:
+    """Pour la colonne Estimation : superficie × rendement de chaque ligne, avec les valeurs du fichier
+    complété (`tableau`) ; `col` (FT, RA ou Per farm) ne sert que pour une ligne sans l'une des deux."""
+    sup = next((s for o, s in _SUPERFICIES.items() if norm(o) == norm(onglet)), None)
+    if sup is None or not canon(colonne).startswith("estimation moyenne"):
+        return col
+    ca, cr = _colonne(tableau, sup), _colonne(tableau, "Rendement moyen (kg/ha)")
+    return col if ca is None or cr is None else estimation_aire_rendement(tableau, ca, cr, col)
+
+
+def _reporter(tableau: pd.DataFrame, colonne: str, valeurs: dict) -> None:
+    """Reporte dans `tableau` les valeurs écrites dans le fichier (pour les colonnes calculées ensuite)."""
+    if colonne not in tableau.columns:
+        tableau[colonne] = None
+    tableau[colonne] = tableau[colonne].astype(object)
+    for ligne, v in valeurs.items():
+        tableau.at[ligne, colonne] = v
+
+
 def completer(registre: bytes | str | Path, reference: bytes | str | Path,
               ft: bytes | str | Path | None = None, ra: bytes | str | Path | None = None,
               remplacements: dict[str, tuple[str, ...]] | None = None) -> ResultatCompletion:
@@ -192,6 +216,7 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
     remplacees: dict[tuple[str, str], dict] = {}
     cellules: dict[str, dict[str, object]] = {}
     pl, pl_planteur, pl_code = _plantations(feuilles)
+    pl_maj = pl.copy()  # Per farm avec les valeurs remplacées (l'estimation est calculée dessus)
     for t, colonnes in (remplacements or {}).items():
         if norm(t) != norm(ONGLET_PLANTATIONS) or t not in feuilles or not (pl_planteur and pl_code):
             continue
@@ -200,7 +225,8 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
             if nom is None:
                 continue
             lettre = get_column_letter(list(pl.columns).index(nom) + 1)
-            col = completer_plantations(c, pl, pl_code, pl_planteur, refs)
+            col = _estimation(t, c, pl_maj, completer_plantations(c, pl, pl_code, pl_planteur, refs))
+            _reporter(pl_maj, nom, col.valeurs)
             modifiees = {l: v for l, v in col.valeurs.items() if not _egal(pl.at[l, nom], v)}
             cellules.setdefault(exacts[t], {}).update({f"{lettre}{l}": v for l, v in modifiees.items()})
             remplacees[(t, canon(c))] = {"col": col, "modifiees": len(modifiees), "lignes": len(pl)}
@@ -220,6 +246,8 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                         for c in entetes]
             continue
         tab = feuilles[t].tableau
+        # valeurs du fichier complété, au fur et à mesure (l'estimation est calculée sur l'aire et le rendement)
+        cour = pl if norm(t) == norm(ONGLET_PLANTATIONS) else tab.copy()
         manquantes = set(colonnes_manquantes(entetes, list(tab.columns)))
         for c in entetes:
             if (t, canon(c)) in remplacees:
@@ -230,7 +258,8 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                     "Règle": r["col"].regle + " ; sans valeur dans les référentiels : valeur d'origine gardée",
                     "Cellules remplies": len(r["col"].valeurs), "Valeurs modifiées": r["modifiees"],
                     "Lignes sans valeur": r["lignes"] - len(r["col"].valeurs),
-                    "dont FT": int((src == SRC_FT).sum()), "dont RA": int((src == SRC_RA).sum())})
+                    "dont FT": int((src == SRC_FT).sum()), "dont RA": int((src == SRC_RA).sum()),
+                    "dont superficie × rendement": int((src == SRC_CALCUL).sum())})
                 continue
             existante = None
             if c not in manquantes:
@@ -241,6 +270,7 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                     # ex. Total area = somme des aires de Per farm, après leur remplacement (règle validée)
                     code = _colonne(tab, "Farmer Code", "Code Producteur", "Code planteur")
                     col = completer_planteurs(c, tab, code, pl, pl_planteur, pl_code, refs)
+                    _reporter(cour, existante, col.valeurs)
                     modifiees = {l: v for l, v in col.valeurs.items() if not _egal(tab.at[l, existante], v)}
                     lettre = get_column_letter(list(tab.columns).index(existante) + 1)
                     remplissages.setdefault(exacts[t], {}).update({f"{lettre}{l}": v for l, v in modifiees.items()})
@@ -262,6 +292,8 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                 col = completer_plantations(c, tab, pl_code, pl_planteur, refs)
             else:
                 col = None
+            if col is not None:
+                col = _estimation(t, c, cour, col)
             valeurs = col.valeurs if col else {}
             sources = pd.Series(list(col.sources.values()) if col else [], dtype=object)
             if existante is None:
@@ -269,13 +301,8 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
             else:  # colonne présente mais vide : remplie en place (en-tête et style d'origine gardés)
                 lettre = get_column_letter(list(tab.columns).index(existante) + 1)
                 remplissages.setdefault(exacts[t], {}).update({f"{lettre}{l}": v for l, v in valeurs.items()})
-            if norm(t) == norm(ONGLET_PLANTATIONS) and valeurs:
-                cible = existante or c
-                if cible not in pl.columns:
-                    pl[cible] = None
-                pl[cible] = pl[cible].astype(object)
-                for l, v in valeurs.items():
-                    pl.at[l, cible] = v
+            if valeurs:
+                _reporter(cour, existante or c, valeurs)
             rapport.append({
                 "Onglet": exacts[t], "Colonne de la référence": c, "Statut": AJOUTEE if existante is None else REMPLIE,
                 "Règle": col.regle if col else "Pas de règle : colonne laissée vide",
@@ -283,10 +310,11 @@ def completer(registre: bytes | str | Path, reference: bytes | str | Path,
                 "dont FT": int((sources == SRC_FT).sum()) if len(sources) else 0,
                 "dont RA": int((sources == SRC_RA).sum()) if len(sources) else 0,
                 "dont FT et RA": int((sources == "FT et RA").sum()) if len(sources) else 0,
-                "dont Per farm": int((sources == SRC_OCEAN).sum()) if len(sources) else 0})
+                "dont Per farm": int((sources == SRC_OCEAN).sum()) if len(sources) else 0,
+                "dont superficie × rendement": int((sources == SRC_CALCUL).sum()) if len(sources) else 0})
     cols = ["Onglet", "Colonne de la référence", "Statut", "Règle", "Cellules remplies", "Valeurs modifiées",
             "Lignes sans valeur",
-            "dont FT", "dont RA", "dont FT et RA", "dont Per farm"]
+            "dont FT", "dont RA", "dont FT et RA", "dont Per farm", "dont superficie × rendement"]
     if remplissages:
         data = remplacer_cellules(data, remplissages)
     return ResultatCompletion(ajouter_colonnes(data, ajouts), pd.DataFrame(rapport).reindex(columns=cols))

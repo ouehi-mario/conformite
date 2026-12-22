@@ -5,8 +5,9 @@ import zipfile
 import openpyxl
 import pandas as pd
 
-from traca.domaine.completion import (SRC_FT, SRC_OCEAN, SRC_RA, Referentiels, colonnes_manquantes,
-                                      completer_plantations, completer_planteurs)
+from traca.domaine.completion import (SRC_CALCUL, SRC_FT, SRC_OCEAN, SRC_RA, Colonne, Referentiels,
+                                      colonnes_manquantes, completer_plantations, completer_planteurs,
+                                      estimation_aire_rendement)
 from traca.infrastructure.excel.ajout_colonnes import NouvelleColonne, ajouter_colonnes
 from traca.infrastructure.excel.remplacement_cellules import remplacer_cellules
 from traca.application.completion import au_format_reference
@@ -167,6 +168,57 @@ class TestFormatReference(unittest.TestCase):
                           ["ECA2", "Koffi", "F", None]])
         self.assertEqual(bilan.iloc[0]["Colonnes vides (absentes du registre)"], "Pays")
         self.assertEqual(bilan.iloc[0]["Colonnes du registre non reprises"], "IN RA")
+
+
+class TestEstimationSuperficieRendement(unittest.TestCase):
+    """Estimation écrite = superficie × rendement moyen de la ligne (règle validée le 22/12/2026)."""
+
+    REFERENCE = {"Per farm": [["Code Producteur", "Code Plantation", "Aire (Ha)", "Rendement moyen (kg/ha)",
+                               "Estimation moyenne (kg)"]],
+                 "Per farmer": [["Farmer Code", "Total area (ha)", "Rendement moyen (kg/ha)",
+                                 "Estimation moyenne (kg)"]]}
+
+    def test_domaine(self):
+        t = pd.DataFrame({"a": [1.5, None, 2.0], "r": [600, 500, None]}, index=[2, 3, 4])
+        base = Colonne()
+        base.poser(3, 999, SRC_FT)
+        base.poser(4, 1300, SRC_RA)
+        e = estimation_aire_rendement(t, "a", "r", base)
+        self.assertEqual(e.valeurs, {2: 900.0, 3: 999, 4: 1300})  # sans aire ou rendement : valeur FT / RA
+        self.assertEqual(e.sources, {2: SRC_CALCUL, 3: SRC_FT, 4: SRC_RA})
+
+    def _lire(self, data):
+        wb = openpyxl.load_workbook(io.BytesIO(data))
+        return {t: [[c.value for c in r] for r in wb[t].iter_rows(min_row=2)] for t in ("Per farm", "Per farmer")}
+
+    def test_colonne_ajoutee(self):
+        from traca.application.completion import completer
+        registre = _xlsx({"Per farm": [["Code Producteur", "Code Plantation", "Aire (Ha)", "Rendement moyen (kg/ha)"],
+                                       ["ECA1", "ECA1-1", 1.5, 600], ["ECA1", "ECA1-2", 2.5, 400],
+                                       ["ECA3", "ECA3-1", 2.0, None]],
+                          "Per farmer": [["Farmer Code"], ["ECA1"], ["ECA3"]]})
+        r = completer(registre, _xlsx(self.REFERENCE))
+        lu = self._lire(r.fichier)
+        self.assertEqual([l[4] for l in lu["Per farm"]], [900, 1000, None])
+        # Per farmer : 4 ha, (900 + 1000) / 4 = 475 kg/ha, 4 × 475 = 1900 kg
+        self.assertEqual(lu["Per farmer"], [["ECA1", 4, 475, 1900], ["ECA3", 2, None, None]])
+
+    def test_remplacement(self):
+        from traca.application.completion import REMPLACEMENTS, completer
+        ft = _xlsx({"Producteurs": [["Registre"], [None], ["CODE DES MEMBRES"], ["ECA1"]],
+                    "Plantations": [["CODE PLANTATION", "SUPERFICIE", "rendement moyen", "Estimaion", "LATITUDE",
+                                     "LONDITUDE"], ["ECA1-1", 1.0, 500, 700, 5.1, -6.1]]})
+        registre = _xlsx({"Per farm": [["Code Producteur", "Code Plantation", "Aire (Ha)", "Rendement moyen (kg/ha)",
+                                        "Estimation moyenne (kg)"],
+                                       ["ECA1", "ECA1-1", 1.5, 600, 900], ["ECA1", "ECA1-2", 2.0, 300, 10]],
+                          "Per farmer": [["Farmer Code"], ["ECA1"]]})
+        r = completer(registre, _xlsx(self.REFERENCE), ft=ft, remplacements=REMPLACEMENTS)
+        lu = self._lire(r.fichier)
+        # ECA1-1 : aire et rendement du FT → 1 × 500 (et non « Estimaion » 700) ; ECA1-2 absent du FT : 2 × 300
+        self.assertEqual([l[2:] for l in lu["Per farm"]], [[1, 500, 500], [2, 300, 600]])
+        self.assertEqual(lu["Per farmer"], [["ECA1", 3, 366.67, 1100.01]])
+        est = r.rapport.set_index(["Onglet", "Colonne de la référence"]).loc[("Per farm", "Estimation moyenne (kg)")]
+        self.assertEqual(est["dont superficie × rendement"], 2)
 
 
 if __name__ == "__main__":

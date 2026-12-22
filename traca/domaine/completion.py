@@ -19,6 +19,9 @@ Règles de remplissage (validées) :
     Rendement = cette estimation ÷ cette superficie.
     Longitude / Latitude : LONDITUDE / LATITUDE du FT, sinon RA (les deux de la même source)
     Certification   : « FT/RA » si la plantation est dans les deux référentiels, sinon « FT » ou « RA »
+Estimation écrite (Per farm et Per farmer, règle validée le 22/12/2026) : superficie × rendement moyen de la
+ligne, avec les valeurs du fichier complété (Aire (Ha) × Rendement ; Total area × Rendement) ; les règles
+ci-dessus ne servent que pour une ligne sans superficie ou sans rendement.
 Une colonne sans règle reste vide. Une colonne présente mais entièrement vide est remplie comme une
 colonne manquante (règle validée) ; une colonne qui a déjà des valeurs n'est jamais touchée."""
 
@@ -33,6 +36,7 @@ from traca.domaine.entetes import canon
 from traca.domaine.regroupement import RULE_DOMINANT, pick, to_float
 
 SRC_FT, SRC_RA, SRC_OCEAN = "FT", "RA", "Per farm (OCEAN)"
+SRC_CALCUL = "Superficie × rendement"
 
 
 def colonnes_manquantes(reference: list[str], registre: list[str]) -> list[str]:
@@ -201,6 +205,21 @@ def completer_plantations(colonne: str, plantations: pd.DataFrame, col_plantatio
             out.poser(ligne, *_certification(kp_ft in refs.ft_plantations, kp_ra in refs.ra_unites))
         else:
             out.regle = "Pas de règle : colonne laissée vide"
+    return out
+
+
+def estimation_aire_rendement(tableau: pd.DataFrame, col_aire: str, col_rendement: str,
+                              base: Colonne | None = None) -> Colonne:
+    """Estimation (kg) = superficie × rendement moyen de la même ligne (règle validée le 22/12/2026), avec les
+    valeurs écrites dans le fichier complété. Une ligne sans superficie ou sans rendement garde la valeur de
+    `base` (FT, RA ou Per farm)."""
+    out = Colonne(regle="Superficie × rendement moyen de la ligne" + (f" ; à défaut {base.regle}" if base else ""))
+    for ligne, row in tableau.iterrows():
+        aire, rend = _nombre(row[col_aire]), _nombre(row[col_rendement])
+        if aire is not None and rend is not None:
+            out.poser(ligne, round(aire * rend, 2), SRC_CALCUL)
+        elif base is not None and ligne in base.valeurs:
+            out.poser(ligne, base.valeurs[ligne], base.sources.get(ligne))
     return out
 
 
