@@ -18,8 +18,8 @@ from reportlab.lib.units import cm
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import CondPageBreak, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from traca.domaine.rapport_suivi import (COLS_LOTS, EXCEDENT, OBS_ALERTE, OBS_DEPASSEMENT, OBS_HORS, RESTE,
-                                        Rapport)
+from traca.domaine.rapport_suivi import (COLS_LOTS, EXCEDENT, NB_LIVRAISONS, OBS_ALERTE, OBS_DEPASSEMENT, OBS_HORS,
+                                        RESTE, Rapport)
 from traca.domaine.suivi_traca import SEUIL
 
 PRINCIPALE = colors.HexColor("#A52548")   # couleur principale de la charte (rouge cacao)
@@ -30,10 +30,9 @@ FILET = colors.HexColor("#DADCE3")
 FOND_PAGE = colors.white                  # arrière-plan des pages : blanc
 CELLULE = colors.white                    # tableaux en blanc
 FOND = colors.HexColor("#F5F6F8")         # une ligne sur deux (par producteur / par lot) : gris très clair
-# Couleurs assez foncées pour un contraste d'au moins 4,5:1 sur le blanc et sous un texte blanc (WCAG AA)
+# Deux couleurs seulement : la couleur principale (titres, en-têtes, dépassement, hors registre) et l'orange
+# (alerte), assez foncé pour un contraste d'au moins 4,5:1 sur le blanc (WCAG AA) ; le reste en gris.
 ORANGE = colors.HexColor("#9A5700")
-ROUGE = colors.HexColor("#B71C1C")
-VIOLET = colors.HexColor("#6A1B9A")
 
 PAGE = landscape(A4)
 MARGE_COTE, MARGE_HAUT, MARGE_BAS = 1.4 * cm, 1.3 * cm, 1.8 * cm
@@ -118,7 +117,7 @@ def _synthese(rap: Rapport, st: dict) -> Table:
              ("BACKGROUND", (0, 0), (0, -1), PRINCIPALE_CLAIR), ("BACKGROUND", (2, 0), (2, -1), PRINCIPALE_CLAIR),
              ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 3),
              ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
-    for i, couleur in ((4, ORANGE), (5, ROUGE), (6, VIOLET)):
+    for i, couleur in ((4, ORANGE), (5, PRINCIPALE), (6, PRINCIPALE)):
         style.append(("TEXTCOLOR", (1, i), (1, i), couleur))
     t.setStyle(TableStyle(style))
     return t
@@ -181,20 +180,20 @@ def _tableau(df: pd.DataFrame, colonnes: list[str], largeurs: list[float], coule
     return t
 
 
-def _section_registre(titre: str, explication: str, df: pd.DataFrame, extra: str, couleur, st: dict) -> list:
+def _section_registre(titre: str, explication: str, df: pd.DataFrame, extra: str, st: dict) -> list:
     n = df["Code planteur"].nunique() if len(df) else 0
-    tete = [Paragraph(f'<font color="#{couleur.hexval()[2:]}">{_sur(titre)}</font> '
-                      f"({_kg(n)} producteur{'s' if n > 1 else ''})", st["h2"]),
+    tete = [Paragraph(f"{_sur(titre)} ({_kg(n)} producteur{'s' if n > 1 else ''})", st["h2"]),
             Paragraph(_sur(explication), st["note"]), Spacer(1, 4)]
     if df.empty:
         return [KeepTogether(tete + [Paragraph("Aucun producteur.", st["texte"])])]
-    colonnes = ["Code planteur", "Nom", "Section", "Estimation (kg)", "Livré total (kg)", "% LIV", extra,
-                "N° lot", "Date de livraison", "Volume livré (kg)"]
-    largeurs = [2.6, 4.4, 2.4, 2.3, 2.3, 1.7, 2.3, 4.0, 2.2, 2.4]
-    t = _tableau(df, colonnes, largeurs, couleur, st, groupe="Code planteur",
-                 nombres={"Estimation (kg)", "Livré total (kg)", extra, "Volume livré (kg)"},
+    colonnes = ["Code planteur", "Nom", "Section", "Estimation (kg)", "Livré total (kg)", NB_LIVRAISONS, "% LIV",
+                extra, "N° lot", "Date de livraison", "Volume livré (kg)"]
+    largeurs = [2.5, 4.0, 2.3, 2.2, 2.2, 1.6, 1.6, 2.2, 3.8, 2.1, 2.3]
+    t = _tableau(df, colonnes, largeurs, PRINCIPALE, st, groupe="Code planteur",
+                 nombres={"Estimation (kg)", "Livré total (kg)", NB_LIVRAISONS, extra, "Volume livré (kg)"},
                  pourcents={"% LIV"}, dates={"Date de livraison"},
-                 repetees={"Code planteur", "Nom", "Section", "Estimation (kg)", "Livré total (kg)", "% LIV", extra})
+                 repetees={"Code planteur", "Nom", "Section", "Estimation (kg)", "Livré total (kg)", NB_LIVRAISONS,
+                           "% LIV", extra})
     return tete + [t]
 
 
@@ -208,8 +207,8 @@ def _section_lots(rap: Rapport, st: dict) -> list:
                       "le lot. Date du lot : première livraison du lot.", st["note"]), Spacer(1, 4)]
     if df.empty:
         return [KeepTogether(tete + [Paragraph("Aucun lot concerné.", st["texte"])])]
-    teintes = {OBS_DEPASSEMENT: f"#{ROUGE.hexval()[2:]}", OBS_ALERTE: f"#{ORANGE.hexval()[2:]}",
-               OBS_HORS: f"#{VIOLET.hexval()[2:]}"}
+    teintes = {OBS_DEPASSEMENT: f"#{PRINCIPALE.hexval()[2:]}", OBS_ALERTE: f"#{ORANGE.hexval()[2:]}",
+               OBS_HORS: f"#{PRINCIPALE.hexval()[2:]}"}
     t = _tableau(df, COLS_LOTS, [4.4, 2.4, 4.6, 2.2, 3.0, 2.6, 3.4, 2.6], PRINCIPALE, st, groupe="N° lot",
                  nombres={"Producteurs", "Volume concerné (kg)", "Nb sacs concernés", "Volume total du lot (kg)",
                           "Nb sacs du lot"},
@@ -221,8 +220,7 @@ def _section_lots(rap: Rapport, st: dict) -> list:
 def _section_hors(rap: Rapport, st: dict) -> list:
     df = rap.hors_registre
     n = df["Code planteur livré"].nunique() if len(df) else 0
-    tete = [Paragraph(f'<font color="#{VIOLET.hexval()[2:]}">Producteurs hors registre</font> '
-                      f"({_kg(n)} producteur{'s' if n > 1 else ''})", st["h2"]),
+    tete = [Paragraph(f"Producteurs hors registre ({_kg(n)} producteur{'s' if n > 1 else ''})", st["h2"]),
             Paragraph("Producteurs présents dans les livraisons mais absents du registre chargé. Le code "
                       "suggéré est un code du registre qui pourrait correspondre (plantation livrée ou code très "
                       "proche) : il reste à vérifier.", st["note"]), Spacer(1, 4)]
@@ -230,11 +228,13 @@ def _section_hors(rap: Rapport, st: dict) -> list:
         return [KeepTogether(tete + [Paragraph("Registre non chargé : contrôle impossible.", st["texte"])])]
     if df.empty:
         return [KeepTogether(tete + [Paragraph("Aucun producteur hors registre.", st["texte"])])]
-    colonnes = ["Code planteur livré", "Code(s) plantation", "Livré total (kg)", "Code registre suggéré",
-                "N° lot", "Date de livraison", "Volume livré (kg)"]
-    t = _tableau(df, colonnes, [3.2, 5.4, 2.6, 3.4, 4.4, 2.4, 2.6], VIOLET, st, groupe="Code planteur livré",
-                 nombres={"Livré total (kg)", "Volume livré (kg)"}, pourcents=set(), dates={"Date de livraison"},
-                 repetees={"Code planteur livré", "Code(s) plantation", "Livré total (kg)", "Code registre suggéré"})
+    colonnes = ["Code planteur livré", "Code(s) plantation", "Livré total (kg)", NB_LIVRAISONS,
+                "Code registre suggéré", "N° lot", "Date de livraison", "Volume livré (kg)"]
+    t = _tableau(df, colonnes, [3.0, 4.8, 2.4, 1.7, 3.2, 4.2, 2.3, 2.4], PRINCIPALE, st, groupe="Code planteur livré",
+                 nombres={"Livré total (kg)", NB_LIVRAISONS, "Volume livré (kg)"}, pourcents=set(),
+                 dates={"Date de livraison"},
+                 repetees={"Code planteur livré", "Code(s) plantation", "Livré total (kg)", NB_LIVRAISONS,
+                           "Code registre suggéré"})
     return tete + [t]
 
 
@@ -251,22 +251,23 @@ def _elements(rap: Rapport, sources: list[tuple[str, str]], st: dict) -> list:
     elements += [CondPageBreak(PLACE_MIN_SECTION)] + _section_registre(
         "Producteurs en dépassement : plus de 100 % de l'estimation", "Producteurs du registre qui ont livré plus "
         "que leur estimation. Excédent = livré total - estimation. Une ligne par lot livré.",
-        rap.depassement, EXCEDENT, ROUGE, st)
+        rap.depassement, EXCEDENT, st)
     elements += [CondPageBreak(PLACE_MIN_SECTION)] + _section_registre(
         f"Producteurs en alerte : {seuil} à 100 % de l'estimation", f"Producteurs du registre qui ont déjà livré "
         f"au moins {seuil} de leur estimation, sans la dépasser. Reste à livrer = estimation - livré total. "
-        "Une ligne par lot livré.", rap.alerte, RESTE, ORANGE, st)
+        "Une ligne par lot livré.", rap.alerte, RESTE, st)
     elements += [CondPageBreak(PLACE_MIN_SECTION)] + _section_hors(rap, st)
     elements += [Spacer(1, 10), Paragraph(
         "Date de livraison : première livraison du producteur dans le lot. Estimation : estimation du registre "
-        "(surface × rendement moyen quand elle est absente). % LIV = livré total ÷ estimation.", st["note"])]
+        "(surface × rendement moyen quand elle est absente). % LIV = livré total ÷ estimation. Nb livraisons : "
+        "nombre de lots dans lesquels le producteur a livré (NBRE DE LIVRAISON du SUIVI TRACA).", st["note"])]
     return elements
 
 
 def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime, compresser: bool = True,
            logo: str | Path | None = None) -> bytes:
     """PDF du rapport. sources : [(libellé, fichier)] affichés sous le titre ; logo : image (PNG) placée en
-    haut à droite de la première page, si le fichier existe. Bandeau de pied de page à la couleur principale,
+    haut à droite de la première page, si le fichier existe. Pied de page sans couleur (filet et texte gris),
     pagination « page n / N » (le document est mis en page deux fois pour connaître N)."""
     st = _styles()
     pied = _sur(f"Rapport de suivi de traçabilité · généré le {genere_le:%d/%m/%Y à %H:%M}").replace("&amp;", "&")
@@ -277,9 +278,10 @@ def rendre(rap: Rapport, sources: list[tuple[str, str]], genere_le: dt.datetime,
         largeur = doc.pagesize[0]
         canvas.setFillColor(FOND_PAGE)   # arrière-plan de toute la page, dessiné avant le contenu
         canvas.rect(0, 0, largeur, doc.pagesize[1], stroke=0, fill=1)
-        canvas.setFillColor(PRINCIPALE)
-        canvas.rect(0, 0, largeur, 1.1 * cm, stroke=0, fill=1)
-        canvas.setFillColor(colors.white)
+        canvas.setStrokeColor(FILET)   # pied de page sans couleur : un filet gris et le texte en gris
+        canvas.setLineWidth(0.6)
+        canvas.line(doc.leftMargin, 0.95 * cm, largeur - doc.rightMargin, 0.95 * cm)
+        canvas.setFillColor(GRIS)
         canvas.setFont("Helvetica", 8)
         canvas.drawString(doc.leftMargin, 0.42 * cm, pied)
         numero = f"page {doc.page} / {total['pages']}" if total["pages"] else f"page {doc.page}"

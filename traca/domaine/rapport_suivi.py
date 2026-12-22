@@ -19,12 +19,13 @@ import pandas as pd
 
 from traca.domaine.suivi_traca import SEUIL, lot_col
 
+NB_LIVRAISONS = "Nb livraisons"   # lots livrés par le producteur (= NBRE DE LIVRAISON du SUIVI TRACA)
 COLS_REGISTRE = ["Code planteur", "Nom", "Section", "N° lot", "Date de livraison", "Volume livré (kg)",
-                 "Livré total (kg)", "Estimation (kg)", "% LIV", "Nb sacs"]
+                 "Livré total (kg)", NB_LIVRAISONS, "Estimation (kg)", "% LIV", "Nb sacs"]
 RESTE = "Reste à livrer (kg)"
 EXCEDENT = "Excédent (kg)"
 COLS_HORS = ["Code planteur livré", "Code(s) plantation", "N° lot", "Date de livraison", "Volume livré (kg)",
-             "Livré total (kg)", "Code registre suggéré", "Nb sacs"]
+             "Livré total (kg)", NB_LIVRAISONS, "Code registre suggéré", "Nb sacs"]
 OBS_DEPASSEMENT = "Dépassement (plus de 100 %)"
 OBS_ALERTE = f"Alerte ({round(SEUIL * 100)} % à 100 %)"
 OBS_HORS = "Hors registre"
@@ -70,7 +71,8 @@ def _livraisons_par_lot(table: pd.DataFrame, lots: list[str], masque: pd.Series,
             rows.append({
                 "Code planteur": r["CODE PLANTEUR"], "Nom": _texte(r["NOMS"]), "Section": _texte(r["SECTION"]),
                 "N° lot": lot, "Date de livraison": date, "Volume livré (kg)": poids,
-                "Livré total (kg)": total, "Estimation (kg)": est, "% LIV": float(r["% LIV"]),
+                "Livré total (kg)": total, NB_LIVRAISONS: len(livraisons), "Estimation (kg)": est,
+                "% LIV": float(r["% LIV"]),
                 extra: (est - total) if extra == RESTE else (total - est),
                 "Nb sacs": float(sacs) if sacs is not None and pd.notna(sacs) else float("nan"),
             })
@@ -93,11 +95,13 @@ def _hors_registre(liv: pd.DataFrame, codes_registre: set, suggestions: dict) ->
     d["sacs"] = pd.to_numeric(d["sacs"], errors="coerce")
     g = d.groupby(["farmer_id", "_lot"], sort=False).agg(date=("date", "min"), poids=("poids", "sum"),
                                                           sacs=("sacs", lambda x: x.sum(min_count=1)))
+    nb_lots = g.groupby(level=0).size()   # lots livrés par producteur
     plantations = d.groupby("farmer_id")["_farm"].agg(lambda s: ", ".join(sorted(set(s) - {""})))
     rows = [{
         "Code planteur livré": ecrit.get(code) or code, "Code(s) plantation": plantations.get(code, ""),
         "N° lot": lot, "Date de livraison": a["date"], "Volume livré (kg)": float(a["poids"]),
-        "Livré total (kg)": float(total[code]), "Code registre suggéré": suggestions.get(code, ""),
+        "Livré total (kg)": float(total[code]), NB_LIVRAISONS: int(nb_lots[code]),
+        "Code registre suggéré": suggestions.get(code, ""),
         "Nb sacs": float(a["sacs"]), "_cle": code,
     } for (code, lot), a in g.iterrows()]
     out = pd.DataFrame(rows)

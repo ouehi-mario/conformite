@@ -77,6 +77,13 @@ class Listes(unittest.TestCase):
         # même liste que le suivi affiche ou non les producteurs hors registre
         self.assertTrue(h.equals(rapport(ajouter=False, suggestions={"C7": "A1"}).hors_registre))
 
+    def test_nombre_de_livraisons(self):
+        r = rapport()
+        a = r.alerte.drop_duplicates("Code planteur").set_index("Code planteur")[rs.NB_LIVRAISONS]
+        self.assertEqual(a.to_dict(), {"A2": 1, "A1": 2})                       # lots livrés par producteur
+        self.assertEqual(set(r.depassement[rs.NB_LIVRAISONS]), {2})
+        h = r.hors_registre.drop_duplicates("Code planteur livré").set_index("Code planteur livré")
+        self.assertEqual(h[rs.NB_LIVRAISONS].to_dict(), {"b9": 2, "C7": 1})
     def test_synthese(self):
         s = rapport().synthese
         self.assertEqual((s["alerte_producteurs"], s["alerte_volume"]), (2, 1750))
